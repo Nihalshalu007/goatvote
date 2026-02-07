@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>WHO IS THE GOAT?</title>
+<style>
+    body {
+        margin: 0;
+        padding: 0;
+        font-family: 'Arial Black', sans-serif;
+        background: linear-gradient(135deg, #ff6f61, #6b5b95);
+        height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        color: #fff;
+        overflow: hidden;
+    }
+
+    h1 {
+        font-size: 60px;
+        text-align: center;
+        margin-bottom: 50px;
+        text-shadow: 2px 2px 10px rgba(0,0,0,0.4);
+        animation: pulse 1.5s infinite;
+    }
+
+    @keyframes pulse {
+        0% { transform: scale(1); color: #fff; }
+        50% { transform: scale(1.05); color: #ffeb3b; }
+        100% { transform: scale(1); color: #fff; }
+    }
+
+    .options {
+        display: flex;
+        gap: 50px;
+        justify-content: center;
+        flex-wrap: wrap;
+    }
+
+    .option-box {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        cursor: pointer;
+    }
+
+    .option-box img {
+        width: 250px;
+        height: auto;
+        border-radius: 20px;
+        box-shadow: 0px 10px 25px rgba(0,0,0,0.4);
+        transition: transform 0.3s, box-shadow 0.3s;
+    }
+
+    .option-box img:hover {
+        transform: translateY(-10px) scale(1.05) rotate(-2deg);
+        box-shadow: 0px 15px 30px rgba(0,0,0,0.6);
+    }
+
+    .votes {
+        margin-top: 10px;
+        font-size: 22px;
+        color: #ffd700;
+        text-shadow: 1px 1px 5px rgba(0,0,0,0.5);
+    }
+
+</style>
+</head>
+<body>
+
+<h1>WHO IS THE GOAT?</h1>
+
+<div class="options">
+    <div class="option-box" onclick="vote('ronaldo')">
+        <img src="ronaldo.png" alt="Ronaldo">
+        <div class="votes" id="ronaldoVotes">0 Votes</div>
+    </div>
+    <div class="option-box" onclick="vote('dilu')">
+        <img src="dilu.png" alt="Dilu">
+        <div class="votes" id="diluVotes">0 Votes</div>
+    </div>
+</div>
+
+<script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import { getAnalytics } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-analytics.js";
+    import { getFirestore, collection, addDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+    // Your Firebase Web App config
+    const firebaseConfig = {
+        apiKey: "AIzaSyDmhUIKeLT-XGqGiSgdNxlNAdinnlB1rjM",
+        authDomain: "goat-501f9.firebaseapp.com",
+        projectId: "goat-501f9",
+        storageBucket: "goat-501f9.firebasestorage.app",
+        messagingSenderId: "720016477982",
+        appId: "1:720016477982:web:bfc73242b3292d0398030f",
+        measurementId: "G-93EBZ7PE6X"
+    };
+
+    // Initialize Firebase
+    const app = initializeApp(firebaseConfig);
+    const analytics = getAnalytics(app);
+    const db = getFirestore(app);
+    const votesCol = collection(db, "goatVotes");
+
+    // Track votes per browser
+    let voteCount = parseInt(localStorage.getItem('voteCount')) || 0;
+    const MAX_VOTES = 5;
+
+    async function vote(option) {
+        if(voteCount >= MAX_VOTES){
+            alert("❌ You reached the maximum of 5 votes!");
+            return;
+        }
+
+        try {
+            await addDoc(votesCol, { option: option, timestamp: new Date() });
+            voteCount++;
+            localStorage.setItem('voteCount', voteCount);
+
+            if(option === "dilu"){
+                alert("🎉 Correct answer! Dilu is the GOAT!");
+            } else {
+                alert("😅 Wrong answer! Dilu ullapo Ronaldo eghana GOAT avum. Nee oru menden thanne!");
+            }
+        } catch(err){
+            console.error("Error voting:", err);
+        }
+    }
+
+    // Live vote counts
+    onSnapshot(votesCol, (snapshot) => {
+        let counts = { ronaldo: 0, dilu: 0 };
+        snapshot.forEach(doc => {
+            const data = doc.data();
+            if(data.option === "ronaldo") counts.ronaldo++;
+            else if(data.option === "dilu") counts.dilu++;
+        });
+        document.getElementById("ronaldoVotes").innerText = counts.ronaldo + " Votes";
+        document.getElementById("diluVotes").innerText = counts.dilu + " Votes";
+    });
+
+</script>
+
+</body>
+</html>
