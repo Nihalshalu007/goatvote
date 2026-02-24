@@ -2,147 +2,470 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>WHO IS THE GOAT?</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Firebase Auth & Firestore Demo</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=Syne:wght@400;700;800&display=swap" rel="stylesheet">
+
+<!-- Firebase SDK -->
+<script type="module">
+  // ============================================================
+  // STEP 1: Import Firebase modules
+  // ============================================================
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+  import {
+    getAuth,
+    createUserWithEmailAndPassword,
+    signInWithEmailAndPassword,
+    signOut,
+    onAuthStateChanged
+  } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+  import {
+    getFirestore,
+    collection,
+    addDoc,
+    getDocs,
+    deleteDoc,
+    doc,
+    query,
+    where,
+    serverTimestamp
+  } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+  // ============================================================
+  // STEP 2: Your Firebase config (replace with yours!)
+  // Get this from: Firebase Console → Project Settings → Your Apps
+  // ============================================================
+  const firebaseConfig = {
+    apiKey: "AIzaSyAaCGWhYCqcon5CmAPqw6X6eu_4ENihDmQ",
+    authDomain: "loan-verification-d967d.firebaseapp.com",
+    databaseURL: "https://loan-verification-d967d-default-rtdb.asia-southeast1.firebasedatabase.app",
+    projectId: "loan-verification-d967d",
+    storageBucket: "loan-verification-d967d.firebasestorage.app",
+    messagingSenderId: "841330453696",
+    appId: "1:841330453696:web:57055f0690c609788e9125",
+    measurementId: "G-LKY0C8L8WQ"
+  };
+
+  // ============================================================
+  // STEP 3: Initialize Firebase
+  // ============================================================
+  const app = initializeApp(firebaseConfig);
+  const auth = getAuth(app);
+  const db = getFirestore(app);
+
+  // ============================================================
+  // AUTH: Listen to auth state changes
+  // This fires whenever user logs in or out
+  // ============================================================
+  onAuthStateChanged(auth, (user) => {
+    if (user) {
+      // User is signed in
+      showApp(user);
+      loadNotes(user.uid);
+    } else {
+      // User is signed out
+      showAuth();
+    }
+  });
+
+  // ============================================================
+  // AUTH: Sign Up with email & password
+  // ============================================================
+  window.signUp = async () => {
+    const email = document.getElementById('email').value;
+    const password = document.getElementById('password').value;
+    setStatus('Signing up...', 'info');
+    try {
+      const userCredential = await createUserWithEmailAndPassword(auth, email, password);
+      setStatus(`Account created! UID: ${userCredential.user.uid}`, 'success');
+    } catch (err) {
+      setStatus(err.message, 'error');
+    }
+  };
+
+  // ============================================================
+  // AUTH: Sign In with email & password
+  // ============================================================
+  window.signIn = async () => {
+    const email = document.getElementById('email').value;
+    const password = document.getElementById('password').value;
+    setStatus('Signing in...', 'info');
+    try {
+      await signInWithEmailAndPassword(auth, email, password);
+      setStatus('Signed in!', 'success');
+    } catch (err) {
+      setStatus(err.message, 'error');
+    }
+  };
+
+  // ============================================================
+  // AUTH: Sign Out
+  // ============================================================
+  window.logOut = async () => {
+    await signOut(auth);
+    setStatus('Signed out.', 'info');
+  };
+
+  // ============================================================
+  // FIRESTORE: Add a document to a collection
+  // ============================================================
+  window.addNote = async () => {
+    const user = auth.currentUser;
+    if (!user) return;
+    const text = document.getElementById('noteText').value.trim();
+    if (!text) return;
+
+    try {
+      // addDoc creates a new document with an auto-generated ID
+      const docRef = await addDoc(collection(db, "notes"), {
+        text: text,
+        userId: user.uid,           // store who created it
+        createdAt: serverTimestamp() // server-side timestamp
+      });
+      setStatus(`Note saved! Doc ID: ${docRef.id}`, 'success');
+      document.getElementById('noteText').value = '';
+      loadNotes(user.uid);
+    } catch (err) {
+      setStatus(err.message, 'error');
+    }
+  };
+
+  // ============================================================
+  // FIRESTORE: Query documents from a collection
+  // ============================================================
+  async function loadNotes(userId) {
+    try {
+      // Query only notes belonging to this user
+      const q = query(collection(db, "notes"), where("userId", "==", userId));
+      const querySnapshot = await getDocs(q);
+
+      const list = document.getElementById('notesList');
+      list.innerHTML = '';
+
+      querySnapshot.forEach((docSnap) => {
+        const note = docSnap.data();
+        const item = document.createElement('div');
+        item.className = 'note-item';
+        item.innerHTML = `
+          <span>${note.text}</span>
+          <button class="del-btn" onclick="deleteNote('${docSnap.id}')">✕</button>
+        `;
+        list.appendChild(item);
+      });
+
+      if (querySnapshot.empty) {
+        list.innerHTML = '<p class="empty">No notes yet. Add one above!</p>';
+      }
+    } catch (err) {
+      setStatus(err.message, 'error');
+    }
+  }
+
+  // ============================================================
+  // FIRESTORE: Delete a document by ID
+  // ============================================================
+  window.deleteNote = async (noteId) => {
+    try {
+      await deleteDoc(doc(db, "notes", noteId));
+      loadNotes(auth.currentUser.uid);
+    } catch (err) {
+      setStatus(err.message, 'error');
+    }
+  };
+
+  // UI helpers
+  function showApp(user) {
+    document.getElementById('authSection').style.display = 'none';
+    document.getElementById('appSection').style.display = 'block';
+    document.getElementById('userEmail').textContent = user.email;
+    document.getElementById('userUid').textContent = user.uid;
+  }
+  function showAuth() {
+    document.getElementById('authSection').style.display = 'block';
+    document.getElementById('appSection').style.display = 'none';
+  }
+  function setStatus(msg, type) {
+    const el = document.getElementById('status');
+    el.textContent = msg;
+    el.className = 'status ' + type;
+  }
+</script>
+
 <style>
-    body {
-        margin: 0;
-        padding: 0;
-        font-family: 'Arial Black', sans-serif;
-        background: linear-gradient(135deg, #ff6f61, #6b5b95);
-        height: 100vh;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        color: #fff;
-        overflow: hidden;
-    }
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
-    h1 {
-        font-size: 60px;
-        text-align: center;
-        margin-bottom: 50px;
-        text-shadow: 2px 2px 10px rgba(0,0,0,0.4);
-        animation: pulse 1.5s infinite;
-    }
+  :root {
+    --bg: #0d0d0d;
+    --surface: #161616;
+    --border: #2a2a2a;
+    --accent: #e8ff47;
+    --accent2: #47ffe8;
+    --text: #f0f0f0;
+    --muted: #666;
+    --error: #ff4747;
+    --success: #47ff8a;
+  }
 
-    @keyframes pulse {
-        0% { transform: scale(1); color: #fff; }
-        50% { transform: scale(1.05); color: #ffeb3b; }
-        100% { transform: scale(1); color: #fff; }
-    }
+  body {
+    font-family: 'IBM Plex Mono', monospace;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    padding: 2rem 1rem;
+  }
 
-    .options {
-        display: flex;
-        gap: 50px;
-        justify-content: center;
-        flex-wrap: wrap;
-    }
+  header {
+    max-width: 700px;
+    margin: 0 auto 3rem;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 1.5rem;
+  }
 
-    .option-box {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        cursor: pointer;
-    }
+  .logo {
+    font-family: 'Syne', sans-serif;
+    font-size: 2rem;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+  }
+  .logo span { color: var(--accent); }
 
-    .option-box img {
-        width: 250px;
-        height: auto;
-        border-radius: 20px;
-        box-shadow: 0px 10px 25px rgba(0,0,0,0.4);
-        transition: transform 0.3s, box-shadow 0.3s;
-    }
+  .tagline {
+    color: var(--muted);
+    font-size: 0.8rem;
+    margin-top: 0.25rem;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
 
-    .option-box img:hover {
-        transform: translateY(-10px) scale(1.05) rotate(-2deg);
-        box-shadow: 0px 15px 30px rgba(0,0,0,0.6);
-    }
+  .main {
+    max-width: 700px;
+    margin: 0 auto;
+  }
 
-    .votes {
-        margin-top: 10px;
-        font-size: 22px;
-        color: #ffd700;
-        text-shadow: 1px 1px 5px rgba(0,0,0,0.5);
-    }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 1.5rem;
+    margin-bottom: 1.5rem;
+  }
 
+  .card-title {
+    font-family: 'Syne', sans-serif;
+    font-weight: 700;
+    font-size: 0.75rem;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin-bottom: 1rem;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .card-title::before {
+    content: '';
+    display: inline-block;
+    width: 8px; height: 8px;
+    background: var(--accent);
+    border-radius: 50%;
+  }
+
+  input {
+    width: 100%;
+    background: #0d0d0d;
+    border: 1px solid var(--border);
+    color: var(--text);
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.85rem;
+    padding: 0.65rem 0.75rem;
+    border-radius: 3px;
+    margin-bottom: 0.75rem;
+    outline: none;
+    transition: border-color 0.2s;
+  }
+  input:focus { border-color: var(--accent); }
+
+  .btn-row { display: flex; gap: 0.75rem; }
+
+  button {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.8rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    padding: 0.6rem 1.25rem;
+    border: none;
+    border-radius: 3px;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+
+  .btn-primary {
+    background: var(--accent);
+    color: #000;
+  }
+  .btn-primary:hover { background: #d4eb2f; transform: translateY(-1px); }
+
+  .btn-secondary {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--text);
+  }
+  .btn-secondary:hover { border-color: var(--accent2); color: var(--accent2); }
+
+  .btn-danger {
+    background: transparent;
+    border: 1px solid #3a1818;
+    color: var(--error);
+    padding: 0.4rem 0.75rem;
+    font-size: 0.75rem;
+  }
+  .btn-danger:hover { background: #3a1818; }
+
+  .status {
+    font-size: 0.78rem;
+    margin-top: 0.75rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: 3px;
+    min-height: 2rem;
+    background: #1a1a1a;
+    border-left: 3px solid var(--muted);
+    word-break: break-all;
+  }
+  .status.error { border-left-color: var(--error); color: var(--error); }
+  .status.success { border-left-color: var(--success); color: var(--success); }
+  .status.info { border-left-color: var(--accent2); color: var(--accent2); }
+
+  .user-info {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 0.25rem 1rem;
+    font-size: 0.78rem;
+    margin-bottom: 1rem;
+  }
+  .user-info .label { color: var(--muted); }
+  .user-info .value { color: var(--accent2); word-break: break-all; }
+
+  .note-input-row { display: flex; gap: 0.75rem; margin-bottom: 1rem; }
+  .note-input-row input { margin-bottom: 0; flex: 1; }
+
+  .note-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0.65rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    margin-bottom: 0.5rem;
+    font-size: 0.85rem;
+    animation: fadeIn 0.2s ease;
+  }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+  .del-btn {
+    background: transparent;
+    border: none;
+    color: var(--muted);
+    font-size: 0.75rem;
+    padding: 0.25rem 0.4rem;
+    cursor: pointer;
+    transition: color 0.15s;
+  }
+  .del-btn:hover { color: var(--error); }
+
+  .empty { color: var(--muted); font-size: 0.8rem; text-align: center; padding: 1rem 0; }
+
+  .steps-box {
+    background: #111;
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent2);
+    border-radius: 4px;
+    padding: 1.25rem;
+    margin-bottom: 1.5rem;
+    font-size: 0.78rem;
+    color: var(--muted);
+    line-height: 1.8;
+  }
+  .steps-box strong { color: var(--accent); }
+  .steps-box h3 {
+    font-family: 'Syne', sans-serif;
+    font-size: 0.7rem;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--accent2);
+    margin-bottom: 0.75rem;
+  }
+  .steps-box ol { padding-left: 1.25rem; }
+  .steps-box li { margin-bottom: 0.4rem; }
+  .steps-box code {
+    background: #1e1e1e;
+    border: 1px solid #2e2e2e;
+    border-radius: 2px;
+    padding: 0.1em 0.3em;
+    font-size: 0.95em;
+    color: var(--accent);
+  }
 </style>
 </head>
 <body>
 
-<h1>WHO IS THE GOAT?</h1>
+<header>
+  <div class="logo">firebase<span>.</span>demo</div>
+  <div class="tagline">Auth + Firestore — Interactive Tutorial</div>
+</header>
 
-<div class="options">
-    <div class="option-box" onclick="vote('ronaldo')">
-        <img src="ronaldo.png" alt="Ronaldo">
-        <div class="votes" id="ronaldoVotes">0 Votes</div>
+<div class="main">
+
+  <!-- Setup Instructions -->
+  <div class="steps-box">
+    <h3>⚡ Setup Checklist</h3>
+    <ol>
+      <li>Go to <strong>console.firebase.google.com</strong> → Create a project</li>
+      <li>Click <strong>Authentication</strong> → Get started → Enable <code>Email/Password</code></li>
+      <li>Click <strong>Firestore Database</strong> → Create database → Start in test mode</li>
+      <li>Go to <strong>Project Settings → Your Apps</strong> → Add a Web App → Copy the config</li>
+      <li>Paste your config into the <code>firebaseConfig</code> object in this file's <code>&lt;script&gt;</code></li>
+      <li>Done! Fill in the form below to test it out.</li>
+    </ol>
+  </div>
+
+  <!-- AUTH SECTION (shown when logged out) -->
+  <div id="authSection">
+    <div class="card">
+      <div class="card-title">Authentication</div>
+      <input type="email" id="email" placeholder="your@email.com" />
+      <input type="password" id="password" placeholder="password (min 6 chars)" />
+      <div class="btn-row">
+        <button class="btn-primary" onclick="signUp()">Sign Up</button>
+        <button class="btn-secondary" onclick="signIn()">Sign In</button>
+      </div>
+      <div id="status" class="status"></div>
     </div>
-    <div class="option-box" onclick="vote('dilu')">
-        <img src="dilu.png" alt="Dilu">
-        <div class="votes" id="diluVotes">0 Votes</div>
+  </div>
+
+  <!-- APP SECTION (shown when logged in) -->
+  <div id="appSection" style="display:none;">
+    <div class="card">
+      <div class="card-title">Logged In As</div>
+      <div class="user-info">
+        <span class="label">email</span>
+        <span class="value" id="userEmail"></span>
+        <span class="label">uid</span>
+        <span class="value" id="userUid"></span>
+      </div>
+      <button class="btn-danger" onclick="logOut()">Sign Out</button>
+      <div id="status" class="status"></div>
     </div>
+
+    <div class="card">
+      <div class="card-title">Firestore — My Notes</div>
+      <div class="note-input-row">
+        <input type="text" id="noteText" placeholder="Write a note..." />
+        <button class="btn-primary" onclick="addNote()">Add</button>
+      </div>
+      <div id="notesList"><p class="empty">Loading...</p></div>
+    </div>
+  </div>
+
 </div>
-
-<script type="module">
-    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-    import { getAnalytics } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-analytics.js";
-    import { getFirestore, collection, addDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-
-    // Your Firebase Web App config
-    const firebaseConfig = {
-        apiKey: "AIzaSyDmhUIKeLT-XGqGiSgdNxlNAdinnlB1rjM",
-        authDomain: "goat-501f9.firebaseapp.com",
-        projectId: "goat-501f9",
-        storageBucket: "goat-501f9.firebasestorage.app",
-        messagingSenderId: "720016477982",
-        appId: "1:720016477982:web:bfc73242b3292d0398030f",
-        measurementId: "G-93EBZ7PE6X"
-    };
-
-    // Initialize Firebase
-    const app = initializeApp(firebaseConfig);
-    const analytics = getAnalytics(app);
-    const db = getFirestore(app);
-    const votesCol = collection(db, "goatVotes");
-
-    // Track votes per browser
-    let voteCount = parseInt(localStorage.getItem('voteCount')) || 0;
-    const MAX_VOTES = 5;
-
-    async function vote(option) {
-        if(voteCount >= MAX_VOTES){
-            alert("❌ You reached the maximum of 5 votes!");
-            return;
-        }
-
-        try {
-            await addDoc(votesCol, { option: option, timestamp: new Date() });
-            voteCount++;
-            localStorage.setItem('voteCount', voteCount);
-
-            if(option === "dilu"){
-                alert("🎉 Correct answer! Dilu is the GOAT!");
-            } else {
-                alert("😅 Wrong answer! Dilu ullapo Ronaldo eghana GOAT avum. Nee oru menden thanne!");
-            }
-        } catch(err){
-            console.error("Error voting:", err);
-        }
-    }
-
-    // Live vote counts
-    onSnapshot(votesCol, (snapshot) => {
-        let counts = { ronaldo: 0, dilu: 0 };
-        snapshot.forEach(doc => {
-            const data = doc.data();
-            if(data.option === "ronaldo") counts.ronaldo++;
-            else if(data.option === "dilu") counts.dilu++;
-        });
-        document.getElementById("ronaldoVotes").innerText = counts.ronaldo + " Votes";
-        document.getElementById("diluVotes").innerText = counts.dilu + " Votes";
-    });
-
-</script>
-
 </body>
 </html>
