@@ -3,38 +3,20 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Firebase Auth & Firestore Demo</title>
+<title>Firebase Chat App</title>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=Syne:wght@400;700;800&display=swap" rel="stylesheet">
 
-<!-- Firebase SDK -->
 <script type="module">
-  // ============================================================
-  // STEP 1: Import Firebase modules
-  // ============================================================
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
   import {
-    getAuth,
-    createUserWithEmailAndPassword,
-    signInWithEmailAndPassword,
-    signOut,
-    onAuthStateChanged
+    getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword,
+    signOut, onAuthStateChanged
   } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import {
-    getFirestore,
-    collection,
-    addDoc,
-    getDocs,
-    deleteDoc,
-    doc,
-    query,
-    where,
-    serverTimestamp
+    getFirestore, collection, addDoc, query, orderBy, onSnapshot,
+    serverTimestamp, limit
   } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  // ============================================================
-  // STEP 2: Your Firebase config (replace with yours!)
-  // Get this from: Firebase Console → Project Settings → Your Apps
-  // ============================================================
   const firebaseConfig = {
     apiKey: "AIzaSyAaCGWhYCqcon5CmAPqw6X6eu_4ENihDmQ",
     authDomain: "loan-verification-d967d.firebaseapp.com",
@@ -46,426 +28,522 @@
     measurementId: "G-LKY0C8L8WQ"
   };
 
-  // ============================================================
-  // STEP 3: Initialize Firebase
-  // ============================================================
   const app = initializeApp(firebaseConfig);
   const auth = getAuth(app);
   const db = getFirestore(app);
 
-  // ============================================================
-  // AUTH: Listen to auth state changes
-  // This fires whenever user logs in or out
-  // ============================================================
+  let currentUser = null;
+  let currentUsername = '';
+  let unsubscribeChat = null;
+
+  // ── username → fake email ────────────────────────────────────
+  function toFakeEmail(u) {
+    return u.trim().toLowerCase().replace(/\s+/g, '_') + '@loanapp.com';
+  }
+  function fromFakeEmail(e) {
+    return e.replace('@loanapp.com', '');
+  }
+
+  // ── AUTH STATE ───────────────────────────────────────────────
   onAuthStateChanged(auth, (user) => {
     if (user) {
-      // User is signed in
-      showApp(user);
-      loadNotes(user.uid);
+      currentUser = user;
+      currentUsername = fromFakeEmail(user.email);
+      showApp();
+      subscribeToChat();
     } else {
-      // User is signed out
+      currentUser = null;
+      currentUsername = '';
+      if (unsubscribeChat) unsubscribeChat();
       showAuth();
     }
   });
 
-  // ============================================================
-  // AUTH: Sign Up with email & password
-  // ============================================================
+  // ── SIGN UP ──────────────────────────────────────────────────
   window.signUp = async () => {
-    const email = document.getElementById('email').value;
-    const password = document.getElementById('password').value;
-    setStatus('Signing up...', 'info');
+    const u = document.getElementById('username').value.trim();
+    const p = document.getElementById('password').value;
+    if (!u) { setAuthStatus('Enter a username.', 'error'); return; }
+    if (p.length < 6) { setAuthStatus('Password min 6 chars.', 'error'); return; }
+    setAuthStatus('Creating account...', 'info');
     try {
-      const userCredential = await createUserWithEmailAndPassword(auth, email, password);
-      setStatus(`Account created! UID: ${userCredential.user.uid}`, 'success');
+      await createUserWithEmailAndPassword(auth, toFakeEmail(u), p);
     } catch (err) {
-      setStatus(err.message, 'error');
+      setAuthStatus(err.code === 'auth/email-already-in-use' ? 'Username taken.' : err.message, 'error');
     }
   };
 
-  // ============================================================
-  // AUTH: Sign In with email & password
-  // ============================================================
+  // ── SIGN IN ──────────────────────────────────────────────────
   window.signIn = async () => {
-    const email = document.getElementById('email').value;
-    const password = document.getElementById('password').value;
-    setStatus('Signing in...', 'info');
+    const u = document.getElementById('username').value.trim();
+    const p = document.getElementById('password').value;
+    if (!u) { setAuthStatus('Enter a username.', 'error'); return; }
+    setAuthStatus('Signing in...', 'info');
     try {
-      await signInWithEmailAndPassword(auth, email, password);
-      setStatus('Signed in!', 'success');
+      await signInWithEmailAndPassword(auth, toFakeEmail(u), p);
     } catch (err) {
-      setStatus(err.message, 'error');
+      setAuthStatus('Wrong username or password.', 'error');
     }
   };
 
-  // ============================================================
-  // AUTH: Sign Out
-  // ============================================================
-  window.logOut = async () => {
-    await signOut(auth);
-    setStatus('Signed out.', 'info');
-  };
+  // ── SIGN OUT ─────────────────────────────────────────────────
+  window.logOut = async () => { await signOut(auth); };
 
-  // ============================================================
-  // FIRESTORE: Add a document to a collection
-  // ============================================================
-  window.addNote = async () => {
-    const user = auth.currentUser;
-    if (!user) return;
-    const text = document.getElementById('noteText').value.trim();
-    if (!text) return;
-
+  // ── SEND MESSAGE ─────────────────────────────────────────────
+  window.sendMessage = async () => {
+    const input = document.getElementById('msgInput');
+    const text = input.value.trim();
+    if (!text || !currentUser) return;
+    input.value = '';
+    input.style.height = 'auto';
+    closeMentionDropdown();
     try {
-      // addDoc creates a new document with an auto-generated ID
-      const docRef = await addDoc(collection(db, "notes"), {
+      await addDoc(collection(db, 'messages'), {
         text: text,
-        userId: user.uid,           // store who created it
-        createdAt: serverTimestamp() // server-side timestamp
+        username: currentUsername,
+        uid: currentUser.uid,
+        createdAt: serverTimestamp()
       });
-      setStatus(`Note saved! Doc ID: ${docRef.id}`, 'success');
-      document.getElementById('noteText').value = '';
-      loadNotes(user.uid);
     } catch (err) {
-      setStatus(err.message, 'error');
+      console.error(err);
     }
   };
 
-  // ============================================================
-  // FIRESTORE: Query documents from a collection
-  // ============================================================
-  async function loadNotes(userId) {
-    try {
-      // Query only notes belonging to this user
-      const q = query(collection(db, "notes"), where("userId", "==", userId));
-      const querySnapshot = await getDocs(q);
+  // ── ENTER to send (Shift+Enter for newline) ──────────────────
+  window.handleKey = (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      sendMessage();
+    }
+    handleMentionTyping(e);
+  };
 
-      const list = document.getElementById('notesList');
-      list.innerHTML = '';
+  // ── REALTIME CHAT LISTENER ───────────────────────────────────
+  function subscribeToChat() {
+    const q = query(collection(db, 'messages'), orderBy('createdAt', 'asc'), limit(200));
+    unsubscribeChat = onSnapshot(q, (snapshot) => {
+      const box = document.getElementById('chatBox');
+      const wasAtBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+      box.innerHTML = '';
 
-      querySnapshot.forEach((docSnap) => {
-        const note = docSnap.data();
-        const item = document.createElement('div');
-        item.className = 'note-item';
-        item.innerHTML = `
-          <span>${note.text}</span>
-          <button class="del-btn" onclick="deleteNote('${docSnap.id}')">✕</button>
+      snapshot.forEach((docSnap) => {
+        const msg = docSnap.data();
+        const isMe = msg.uid === currentUser?.uid;
+        const msgEl = document.createElement('div');
+        msgEl.className = 'msg ' + (isMe ? 'msg-me' : 'msg-other');
+
+        const time = msg.createdAt?.toDate
+          ? msg.createdAt.toDate().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          : '';
+
+        // Highlight @mentions in message text
+        const formattedText = msg.text.replace(/@(\w+)/g, (match, name) => {
+          const isMentioned = name.toLowerCase() === currentUsername.toLowerCase();
+          return `<span class="mention ${isMentioned ? 'mention-me' : ''}">${match}</span>`;
+        });
+
+        msgEl.innerHTML = `
+          <div class="msg-bubble">
+            ${!isMe ? `<div class="msg-author" onclick="mentionUser('${msg.username}')">@${msg.username}</div>` : ''}
+            <div class="msg-text">${formattedText}</div>
+            <div class="msg-time">${time}</div>
+          </div>
         `;
-        list.appendChild(item);
+        box.appendChild(msgEl);
       });
 
-      if (querySnapshot.empty) {
-        list.innerHTML = '<p class="empty">No notes yet. Add one above!</p>';
+      if (wasAtBottom || snapshot.docChanges().some(c => c.doc.data().uid === currentUser?.uid)) {
+        box.scrollTop = box.scrollHeight;
       }
-    } catch (err) {
-      setStatus(err.message, 'error');
-    }
+    });
   }
 
-  // ============================================================
-  // FIRESTORE: Delete a document by ID
-  // ============================================================
-  window.deleteNote = async (noteId) => {
-    try {
-      await deleteDoc(doc(db, "notes", noteId));
-      loadNotes(auth.currentUser.uid);
-    } catch (err) {
-      setStatus(err.message, 'error');
+  // ── MENTION: click username to insert @mention ───────────────
+  window.mentionUser = (username) => {
+    const input = document.getElementById('msgInput');
+    const val = input.value;
+    // If there's a partial @mention being typed, replace it
+    const atIndex = val.lastIndexOf('@');
+    if (atIndex !== -1) {
+      input.value = val.substring(0, atIndex) + '@' + username + ' ';
+    } else {
+      input.value = val + '@' + username + ' ';
     }
+    input.focus();
+    closeMentionDropdown();
   };
 
-  // UI helpers
-  function showApp(user) {
+  // ── MENTION DROPDOWN while typing @... ──────────────────────
+  let knownUsers = new Set();
+
+  function handleMentionTyping(e) {
+    const input = document.getElementById('msgInput');
+    const val = input.value;
+    const atIndex = val.lastIndexOf('@');
+    if (atIndex === -1) { closeMentionDropdown(); return; }
+    const partial = val.substring(atIndex + 1).toLowerCase();
+    // Collect known usernames from chat
+    document.querySelectorAll('.msg-author').forEach(el => {
+      knownUsers.add(el.textContent.replace('@', '').trim());
+    });
+    const matches = [...knownUsers].filter(u =>
+      u.toLowerCase().startsWith(partial) && u.toLowerCase() !== currentUsername.toLowerCase()
+    );
+    if (matches.length === 0) { closeMentionDropdown(); return; }
+    showMentionDropdown(matches);
+  }
+
+  function showMentionDropdown(users) {
+    let dd = document.getElementById('mentionDropdown');
+    if (!dd) {
+      dd = document.createElement('div');
+      dd.id = 'mentionDropdown';
+      dd.className = 'mention-dropdown';
+      document.getElementById('inputArea').appendChild(dd);
+    }
+    dd.innerHTML = users.map(u =>
+      `<div class="mention-option" onclick="mentionUser('${u}')">@${u}</div>`
+    ).join('');
+    dd.style.display = 'block';
+  }
+
+  function closeMentionDropdown() {
+    const dd = document.getElementById('mentionDropdown');
+    if (dd) dd.style.display = 'none';
+  }
+
+  window.onMsgInput = () => {
+    const input = document.getElementById('msgInput');
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+    // Collect usernames as user types
+    document.querySelectorAll('.msg-author').forEach(el => {
+      knownUsers.add(el.textContent.replace('@', '').trim());
+    });
+  };
+
+  // ── UI ───────────────────────────────────────────────────────
+  function showApp() {
     document.getElementById('authSection').style.display = 'none';
-    document.getElementById('appSection').style.display = 'block';
-    document.getElementById('userEmail').textContent = user.email;
-    document.getElementById('userUid').textContent = user.uid;
+    document.getElementById('appSection').style.display = 'flex';
+    document.getElementById('headerUsername').textContent = currentUsername;
   }
   function showAuth() {
-    document.getElementById('authSection').style.display = 'block';
+    document.getElementById('authSection').style.display = 'flex';
     document.getElementById('appSection').style.display = 'none';
   }
-  function setStatus(msg, type) {
-    const el = document.getElementById('status');
+  function setAuthStatus(msg, type) {
+    const el = document.getElementById('authStatus');
     el.textContent = msg;
-    el.className = 'status ' + type;
+    el.className = 'auth-status ' + type;
   }
 </script>
 
 <style>
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-
   :root {
-    --bg: #0d0d0d;
-    --surface: #161616;
-    --border: #2a2a2a;
+    --bg: #0e0e11;
+    --surface: #18181f;
+    --surface2: #202028;
+    --border: #2c2c38;
     --accent: #e8ff47;
-    --accent2: #47ffe8;
-    --text: #f0f0f0;
+    --accent2: #7c6fff;
+    --mention-bg: rgba(124,111,255,0.18);
+    --mention-me-bg: rgba(232,255,71,0.18);
+    --text: #efefef;
     --muted: #666;
-    --error: #ff4747;
-    --success: #47ff8a;
+    --error: #ff5555;
+    --success: #50fa7b;
+    --me-bubble: #2a2a40;
+    --other-bubble: #1e1e28;
   }
+
+  html, body { height: 100%; }
 
   body {
     font-family: 'IBM Plex Mono', monospace;
     background: var(--bg);
     color: var(--text);
-    min-height: 100vh;
-    padding: 2rem 1rem;
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    overflow: hidden;
   }
 
-  header {
-    max-width: 700px;
-    margin: 0 auto 3rem;
-    border-bottom: 1px solid var(--border);
-    padding-bottom: 1.5rem;
-  }
-
-  .logo {
-    font-family: 'Syne', sans-serif;
-    font-size: 2rem;
-    font-weight: 800;
-    letter-spacing: -0.02em;
-  }
-  .logo span { color: var(--accent); }
-
-  .tagline {
-    color: var(--muted);
-    font-size: 0.8rem;
-    margin-top: 0.25rem;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-  }
-
-  .main {
-    max-width: 700px;
-    margin: 0 auto;
-  }
-
-  .card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    padding: 1.5rem;
-    margin-bottom: 1.5rem;
-  }
-
-  .card-title {
-    font-family: 'Syne', sans-serif;
-    font-weight: 700;
-    font-size: 0.75rem;
-    letter-spacing: 0.15em;
-    text-transform: uppercase;
-    color: var(--accent);
-    margin-bottom: 1rem;
+  /* ── AUTH SCREEN ── */
+  #authSection {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    justify-content: center;
+    height: 100vh;
+    padding: 1rem;
   }
-  .card-title::before {
-    content: '';
-    display: inline-block;
-    width: 8px; height: 8px;
-    background: var(--accent);
-    border-radius: 50%;
-  }
-
-  input {
+  .auth-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 2rem;
     width: 100%;
-    background: #0d0d0d;
+    max-width: 380px;
+  }
+  .auth-logo {
+    font-family: 'Syne', sans-serif;
+    font-size: 1.6rem;
+    font-weight: 800;
+    margin-bottom: 0.25rem;
+  }
+  .auth-logo span { color: var(--accent); }
+  .auth-sub { color: var(--muted); font-size: 0.75rem; margin-bottom: 1.5rem; }
+  .auth-card input {
+    width: 100%;
+    background: var(--bg);
     border: 1px solid var(--border);
     color: var(--text);
     font-family: 'IBM Plex Mono', monospace;
     font-size: 0.85rem;
-    padding: 0.65rem 0.75rem;
-    border-radius: 3px;
+    padding: 0.65rem 0.8rem;
+    border-radius: 5px;
     margin-bottom: 0.75rem;
     outline: none;
     transition: border-color 0.2s;
   }
-  input:focus { border-color: var(--accent); }
-
-  .btn-row { display: flex; gap: 0.75rem; }
-
-  button {
-    font-family: 'IBM Plex Mono', monospace;
-    font-size: 0.8rem;
-    font-weight: 600;
-    letter-spacing: 0.05em;
-    padding: 0.6rem 1.25rem;
-    border: none;
-    border-radius: 3px;
-    cursor: pointer;
-    transition: all 0.15s;
-  }
-
-  .btn-primary {
-    background: var(--accent);
-    color: #000;
-  }
-  .btn-primary:hover { background: #d4eb2f; transform: translateY(-1px); }
-
-  .btn-secondary {
-    background: transparent;
-    border: 1px solid var(--border);
-    color: var(--text);
-  }
+  .auth-card input:focus { border-color: var(--accent2); }
+  .btn-row { display: flex; gap: 0.6rem; }
+  .btn-primary { background: var(--accent); color: #000; font-family: 'IBM Plex Mono', monospace; font-weight: 700; font-size: 0.8rem; padding: 0.6rem 1.2rem; border: none; border-radius: 5px; cursor: pointer; transition: 0.15s; }
+  .btn-primary:hover { background: #d4eb2f; }
+  .btn-secondary { background: transparent; border: 1px solid var(--border); color: var(--text); font-family: 'IBM Plex Mono', monospace; font-size: 0.8rem; padding: 0.6rem 1.2rem; border-radius: 5px; cursor: pointer; transition: 0.15s; }
   .btn-secondary:hover { border-color: var(--accent2); color: var(--accent2); }
+  .auth-status { font-size: 0.75rem; margin-top: 0.75rem; padding: 0.5rem 0.75rem; border-radius: 4px; background: #1a1a22; border-left: 3px solid var(--muted); min-height: 1.8rem; }
+  .auth-status.error { border-left-color: var(--error); color: var(--error); }
+  .auth-status.success { border-left-color: var(--success); color: var(--success); }
+  .auth-status.info { border-left-color: var(--accent2); color: var(--accent2); }
 
-  .btn-danger {
-    background: transparent;
-    border: 1px solid #3a1818;
-    color: var(--error);
-    padding: 0.4rem 0.75rem;
-    font-size: 0.75rem;
+  /* ── APP LAYOUT ── */
+  #appSection {
+    display: none;
+    flex-direction: column;
+    height: 100vh;
   }
-  .btn-danger:hover { background: #3a1818; }
 
-  .status {
-    font-size: 0.78rem;
-    margin-top: 0.75rem;
-    padding: 0.5rem 0.75rem;
-    border-radius: 3px;
-    min-height: 2rem;
-    background: #1a1a1a;
-    border-left: 3px solid var(--muted);
-    word-break: break-all;
-  }
-  .status.error { border-left-color: var(--error); color: var(--error); }
-  .status.success { border-left-color: var(--success); color: var(--success); }
-  .status.info { border-left-color: var(--accent2); color: var(--accent2); }
-
-  .user-info {
-    display: grid;
-    grid-template-columns: auto 1fr;
-    gap: 0.25rem 1rem;
-    font-size: 0.78rem;
-    margin-bottom: 1rem;
-  }
-  .user-info .label { color: var(--muted); }
-  .user-info .value { color: var(--accent2); word-break: break-all; }
-
-  .note-input-row { display: flex; gap: 0.75rem; margin-bottom: 1rem; }
-  .note-input-row input { margin-bottom: 0; flex: 1; }
-
-  .note-item {
+  /* ── TOPBAR ── */
+  .topbar {
     display: flex;
-    justify-content: space-between;
     align-items: center;
-    padding: 0.65rem 0.75rem;
-    border: 1px solid var(--border);
-    border-radius: 3px;
-    margin-bottom: 0.5rem;
+    justify-content: space-between;
+    padding: 0.75rem 1.25rem;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .topbar-left { display: flex; align-items: center; gap: 0.75rem; }
+  .topbar-logo { font-family: 'Syne', sans-serif; font-weight: 800; font-size: 1.1rem; }
+  .topbar-logo span { color: var(--accent); }
+  .channel-tag { font-size: 0.72rem; color: var(--muted); background: var(--surface2); border: 1px solid var(--border); padding: 0.2rem 0.5rem; border-radius: 3px; }
+  .topbar-right { display: flex; align-items: center; gap: 0.75rem; font-size: 0.78rem; }
+  .current-user { color: var(--accent2); }
+  .btn-logout { background: transparent; border: 1px solid #3a1818; color: var(--error); font-family: 'IBM Plex Mono', monospace; font-size: 0.72rem; padding: 0.3rem 0.6rem; border-radius: 3px; cursor: pointer; }
+  .btn-logout:hover { background: #3a1818; }
+
+  /* ── CHAT BOX ── */
+  #chatBox {
+    flex: 1;
+    overflow-y: auto;
+    padding: 1rem 1rem 0.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    scroll-behavior: smooth;
+  }
+  #chatBox::-webkit-scrollbar { width: 4px; }
+  #chatBox::-webkit-scrollbar-track { background: transparent; }
+  #chatBox::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+  /* ── MESSAGES ── */
+  .msg { display: flex; }
+  .msg-me { justify-content: flex-end; }
+  .msg-other { justify-content: flex-start; }
+
+  .msg-bubble {
+    max-width: 70%;
+    padding: 0.55rem 0.8rem;
+    border-radius: 10px;
     font-size: 0.85rem;
-    animation: fadeIn 0.2s ease;
+    line-height: 1.5;
+    word-break: break-word;
   }
-  @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
-
-  .del-btn {
-    background: transparent;
-    border: none;
-    color: var(--muted);
-    font-size: 0.75rem;
-    padding: 0.25rem 0.4rem;
-    cursor: pointer;
-    transition: color 0.15s;
+  .msg-me .msg-bubble {
+    background: var(--me-bubble);
+    border: 1px solid #3a3a55;
+    border-bottom-right-radius: 3px;
   }
-  .del-btn:hover { color: var(--error); }
-
-  .empty { color: var(--muted); font-size: 0.8rem; text-align: center; padding: 1rem 0; }
-
-  .steps-box {
-    background: #111;
+  .msg-other .msg-bubble {
+    background: var(--other-bubble);
     border: 1px solid var(--border);
-    border-left: 3px solid var(--accent2);
-    border-radius: 4px;
-    padding: 1.25rem;
-    margin-bottom: 1.5rem;
-    font-size: 0.78rem;
-    color: var(--muted);
-    line-height: 1.8;
+    border-bottom-left-radius: 3px;
   }
-  .steps-box strong { color: var(--accent); }
-  .steps-box h3 {
-    font-family: 'Syne', sans-serif;
-    font-size: 0.7rem;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
+
+  .msg-author {
+    font-size: 0.68rem;
     color: var(--accent2);
-    margin-bottom: 0.75rem;
+    margin-bottom: 0.2rem;
+    cursor: pointer;
+    display: inline-block;
   }
-  .steps-box ol { padding-left: 1.25rem; }
-  .steps-box li { margin-bottom: 0.4rem; }
-  .steps-box code {
-    background: #1e1e1e;
-    border: 1px solid #2e2e2e;
-    border-radius: 2px;
-    padding: 0.1em 0.3em;
-    font-size: 0.95em;
+  .msg-author:hover { text-decoration: underline; }
+
+  .msg-time {
+    font-size: 0.62rem;
+    color: var(--muted);
+    text-align: right;
+    margin-top: 0.25rem;
+  }
+
+  /* ── MENTIONS ── */
+  .mention {
+    background: var(--mention-bg);
+    color: var(--accent2);
+    border-radius: 3px;
+    padding: 0 3px;
+    font-weight: 600;
+  }
+  .mention-me {
+    background: var(--mention-me-bg);
     color: var(--accent);
   }
+
+  /* ── INPUT AREA ── */
+  #inputArea {
+    position: relative;
+    padding: 0.75rem 1rem;
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .input-row {
+    display: flex;
+    gap: 0.6rem;
+    align-items: flex-end;
+  }
+  #msgInput {
+    flex: 1;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.85rem;
+    padding: 0.65rem 0.8rem;
+    border-radius: 6px;
+    outline: none;
+    resize: none;
+    min-height: 42px;
+    max-height: 120px;
+    line-height: 1.5;
+    transition: border-color 0.2s;
+  }
+  #msgInput:focus { border-color: var(--accent2); }
+  .send-btn {
+    background: var(--accent);
+    color: #000;
+    font-family: 'IBM Plex Mono', monospace;
+    font-weight: 700;
+    font-size: 0.8rem;
+    padding: 0.6rem 1rem;
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: 0.15s;
+    height: 42px;
+  }
+  .send-btn:hover { background: #d4eb2f; }
+  .input-hint { font-size: 0.65rem; color: var(--muted); margin-top: 0.4rem; }
+  .input-hint code { color: var(--accent2); }
+
+  /* ── MENTION DROPDOWN ── */
+  .mention-dropdown {
+    position: absolute;
+    bottom: 100%;
+    left: 1rem;
+    right: 5rem;
+    background: var(--surface);
+    border: 1px solid var(--accent2);
+    border-radius: 6px;
+    overflow: hidden;
+    display: none;
+    z-index: 10;
+    margin-bottom: 4px;
+    box-shadow: 0 -4px 20px rgba(0,0,0,0.4);
+  }
+  .mention-option {
+    padding: 0.55rem 0.8rem;
+    font-size: 0.8rem;
+    color: var(--accent2);
+    cursor: pointer;
+    transition: background 0.1s;
+  }
+  .mention-option:hover { background: var(--mention-bg); }
+
+  /* ── EMPTY STATE ── */
+  .chat-empty {
+    text-align: center;
+    color: var(--muted);
+    font-size: 0.78rem;
+    margin: auto;
+    padding: 2rem;
+    line-height: 2;
+  }
+  .chat-empty strong { color: var(--accent); display: block; font-family: 'Syne', sans-serif; font-size: 1rem; margin-bottom: 0.5rem; }
 </style>
 </head>
 <body>
 
-<header>
-  <div class="logo">firebase<span>.</span>demo</div>
-  <div class="tagline">Auth + Firestore — Interactive Tutorial</div>
-</header>
-
-<div class="main">
-
-  <!-- Setup Instructions -->
-  <div class="steps-box">
-    <h3>⚡ Setup Checklist</h3>
-    <ol>
-      <li>Go to <strong>console.firebase.google.com</strong> → Create a project</li>
-      <li>Click <strong>Authentication</strong> → Get started → Enable <code>Email/Password</code></li>
-      <li>Click <strong>Firestore Database</strong> → Create database → Start in test mode</li>
-      <li>Go to <strong>Project Settings → Your Apps</strong> → Add a Web App → Copy the config</li>
-      <li>Paste your config into the <code>firebaseConfig</code> object in this file's <code>&lt;script&gt;</code></li>
-      <li>Done! Fill in the form below to test it out.</li>
-    </ol>
+<!-- AUTH SCREEN -->
+<div id="authSection" style="display:flex;">
+  <div class="auth-card">
+    <div class="auth-logo">chat<span>.</span>app</div>
+    <div class="auth-sub">Sign in to join the conversation</div>
+    <input type="text" id="username" placeholder="Username" autocomplete="off" />
+    <input type="password" id="password" placeholder="Password (min 6 chars)" />
+    <div class="btn-row">
+      <button class="btn-primary" onclick="signUp()">Sign Up</button>
+      <button class="btn-secondary" onclick="signIn()">Sign In</button>
+    </div>
+    <div id="authStatus" class="auth-status"></div>
   </div>
+</div>
 
-  <!-- AUTH SECTION (shown when logged out) -->
-  <div id="authSection">
-    <div class="card">
-      <div class="card-title">Authentication</div>
-      <input type="email" id="email" placeholder="your@email.com" />
-      <input type="password" id="password" placeholder="password (min 6 chars)" />
-      <div class="btn-row">
-        <button class="btn-primary" onclick="signUp()">Sign Up</button>
-        <button class="btn-secondary" onclick="signIn()">Sign In</button>
-      </div>
-      <div id="status" class="status"></div>
+<!-- APP SCREEN -->
+<div id="appSection">
+
+  <div class="topbar">
+    <div class="topbar-left">
+      <div class="topbar-logo">chat<span>.</span>app</div>
+      <div class="channel-tag"># general</div>
+    </div>
+    <div class="topbar-right">
+      <span class="current-user">@<span id="headerUsername"></span></span>
+      <button class="btn-logout" onclick="logOut()">Sign Out</button>
     </div>
   </div>
 
-  <!-- APP SECTION (shown when logged in) -->
-  <div id="appSection" style="display:none;">
-    <div class="card">
-      <div class="card-title">Logged In As</div>
-      <div class="user-info">
-        <span class="label">email</span>
-        <span class="value" id="userEmail"></span>
-        <span class="label">uid</span>
-        <span class="value" id="userUid"></span>
-      </div>
-      <button class="btn-danger" onclick="logOut()">Sign Out</button>
-      <div id="status" class="status"></div>
+  <div id="chatBox">
+    <div class="chat-empty">
+      <strong>Welcome to #general</strong>
+      No messages yet. Say hello!<br>
+      Type <code style="color:var(--accent2)">@username</code> to mention someone.
     </div>
+  </div>
 
-    <div class="card">
-      <div class="card-title">Firestore — My Notes</div>
-      <div class="note-input-row">
-        <input type="text" id="noteText" placeholder="Write a note..." />
-        <button class="btn-primary" onclick="addNote()">Add</button>
-      </div>
-      <div id="notesList"><p class="empty">Loading...</p></div>
+  <div id="inputArea">
+    <div class="input-row">
+      <textarea id="msgInput" placeholder="Message #general — type @username to mention..." rows="1"
+        onkeydown="handleKey(event)" oninput="onMsgInput()"></textarea>
+      <button class="send-btn" onclick="sendMessage()">Send</button>
     </div>
+    <div class="input-hint">Press <code>Enter</code> to send · <code>Shift+Enter</code> for new line · Click <code>@username</code> in chat to mention</div>
   </div>
 
 </div>
+
 </body>
 </html>
