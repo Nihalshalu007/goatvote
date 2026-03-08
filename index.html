@@ -15,7 +15,6 @@
 
   const firebaseConfig = {
     apiKey: "AIzaSyAaCGWhYCqcon5CmAPqw6X6eu_4ENihDmQ",
-    authDomain: "loan-verification-d967d.firebaseapp.com",
     projectId: "loan-verification-d967d",
     storageBucket: "loan-verification-d967d.firebasestorage.app",
     messagingSenderId: "841330453696",
@@ -29,9 +28,9 @@
   let unsubscribeChat = null;
   let unsubscribeGame = null;
 
-  // ═══════════════════════════════════════════════════
-  // USER IDENTITY — localStorage only, zero Firebase Auth
-  // ═══════════════════════════════════════════════════
+  // ═══════════════════════════════════════════
+  // USER IDENTITY — localStorage only
+  // ═══════════════════════════════════════════
 
   function getSavedUsers() {
     try { return JSON.parse(localStorage.getItem('chatapp_users') || '[]'); } catch { return []; }
@@ -48,35 +47,23 @@
     const users = getSavedUsers();
     const list = document.getElementById('savedUserList');
     list.innerHTML = '';
-    if (!users.length) {
-      list.innerHTML = '<div class="no-users">No users yet — create one below</div>';
-      return;
-    }
+    if (!users.length) { list.innerHTML = '<div class="no-users">No users yet — create one below</div>'; return; }
     users.forEach(u => {
       const wrap = document.createElement('div');
       wrap.className = 'user-chip-wrap';
-
       const btn = document.createElement('button');
       btn.className = 'user-chip';
-      btn.innerHTML = `<span class="chip-avatar">${u[0].toUpperCase()}</span><span class="chip-name">${u}</span>`;
+      btn.innerHTML = `<span class="chip-avatar">${u[0].toUpperCase()}</span><span>${u}</span>`;
       btn.onclick = () => loginAs(u);
-
       const del = document.createElement('button');
-      del.className = 'chip-del';
-      del.title = 'Remove from this device';
-      del.textContent = '×';
+      del.className = 'chip-del'; del.title = 'Remove'; del.textContent = '×';
       del.onclick = e => { e.stopPropagation(); removeUser(u); renderUserList(); };
-
       wrap.append(btn, del);
       list.appendChild(wrap);
     });
   }
 
-  function loginAs(username) {
-    currentUsername = username;
-    saveUser(username);
-    enterApp();
-  }
+  function loginAs(username) { currentUsername = username; saveUser(username); enterApp(); }
 
   window.createAccount = () => {
     const input = document.getElementById('newUsername');
@@ -87,7 +74,6 @@
     input.value = '';
     loginAs(u);
   };
-
   window.handleNewUsernameKey = e => { if (e.key === 'Enter') createAccount(); };
 
   function enterApp() {
@@ -102,51 +88,39 @@
     currentUsername = '';
     if (unsubscribeChat) { unsubscribeChat(); unsubscribeChat = null; }
     if (unsubscribeGame) { unsubscribeGame(); unsubscribeGame = null; }
+    closeAllModals();
     showAuth();
   };
 
-  // ═══════════════════════════════════════════════════
+  // ═══════════════════════════════════════════
   // CHAT
-  // ═══════════════════════════════════════════════════
+  // ═══════════════════════════════════════════
 
   window.sendMessage = async () => {
     const input = document.getElementById('msgInput');
     const text = input.value.trim();
     if (!text || !currentUsername) return;
-    input.value = '';
-    input.style.height = 'auto';
+    input.value = ''; input.style.height = 'auto';
     closeMentionDropdown();
-
-    if (text.startsWith('/')) { await handleGameCommand(text); return; }
-
     try {
-      await addDoc(collection(db, 'messages'), {
-        text, username: currentUsername, createdAt: serverTimestamp()
-      });
-    } catch (err) {
-      console.error(err);
-      showHintError('⚠️ Send failed — check Firestore rules: allow read, write: if true;');
-    }
+      await addDoc(collection(db, 'messages'), { text, username: currentUsername, createdAt: serverTimestamp() });
+    } catch (err) { console.error(err); }
   };
 
   window.handleKey = e => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
     handleMentionTyping();
   };
-
   window.onMsgInput = () => {
-    const input = document.getElementById('msgInput');
-    input.style.height = 'auto';
-    input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+    const inp = document.getElementById('msgInput');
+    inp.style.height = 'auto';
+    inp.style.height = Math.min(inp.scrollHeight, 120) + 'px';
     handleMentionTyping();
   };
 
   async function postSystem(html) {
-    try {
-      await addDoc(collection(db, 'messages'), {
-        text: html, username: '__system__', createdAt: serverTimestamp()
-      });
-    } catch (e) { console.error(e); }
+    try { await addDoc(collection(db, 'messages'), { text: html, username: '__system__', createdAt: serverTimestamp() }); }
+    catch (e) { console.error(e); }
   }
 
   function subscribeToChat() {
@@ -155,34 +129,23 @@
       const box = document.getElementById('chatBox');
       const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
       box.innerHTML = '';
-
       if (snap.empty) {
-        box.innerHTML = `<div class="chat-empty">
-          <strong>Welcome to #general</strong>
-          No messages yet — say hello!<br>
-          Type <code style="color:var(--accent2)">@username</code> to mention ·
-          <code style="color:var(--accent)">/beautycontest</code> to play
-        </div>`;
+        box.innerHTML = `<div class="chat-empty"><strong>Welcome to #general</strong>No messages yet — say hello!<br>Click <span style="color:var(--accent)">🎮 Games</span> in the toolbar to play.</div>`;
         return;
       }
-
       snap.forEach(ds => {
         const msg = ds.data();
         const isSystem = msg.username === '__system__';
         const isMe = msg.username === currentUsername;
         const el = document.createElement('div');
-
         if (isSystem) {
           el.className = 'msg msg-system';
           el.innerHTML = `<div class="msg-system-bubble">${msg.text}</div>`;
         } else {
           el.className = 'msg ' + (isMe ? 'msg-me' : 'msg-other');
-          const time = msg.createdAt?.toDate
-            ? msg.createdAt.toDate().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-            : '';
+          const time = msg.createdAt?.toDate ? msg.createdAt.toDate().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
           const formatted = esc(msg.text).replace(/@([\w\-]+)/g, (m, n) =>
-            `<span class="mention${n.toLowerCase() === currentUsername.toLowerCase() ? ' mention-me' : ''}">${m}</span>`
-          );
+            `<span class="mention${n.toLowerCase() === currentUsername.toLowerCase() ? ' mention-me' : ''}">${m}</span>`);
           el.innerHTML = `<div class="msg-bubble">
             ${!isMe ? `<div class="msg-author" onclick="mentionUser('${escAttr(msg.username)}')">@${esc(msg.username)}</div>` : ''}
             <div class="msg-text">${formatted}</div>
@@ -191,34 +154,27 @@
         }
         box.appendChild(el);
       });
-
       if (atBottom) box.scrollTop = box.scrollHeight;
     }, err => {
-      console.error(err);
       document.getElementById('chatBox').innerHTML =
-        `<div class="chat-empty"><strong style="color:var(--error)">Firestore error</strong>
-        Set rules to: <code style="color:var(--muted)">allow read, write: if true;</code></div>`;
+        `<div class="chat-empty"><strong style="color:var(--error)">Firestore error</strong>Set rules: <code>allow read, write: if true;</code></div>`;
     });
   }
 
-  function esc(s) {
-    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-  }
+  function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
   function escAttr(s) { return String(s).replace(/'/g,"\\'"); }
 
   // ── MENTIONS ──
   window.mentionUser = username => {
-    const input = document.getElementById('msgInput');
-    const v = input.value, i = v.lastIndexOf('@');
-    input.value = i !== -1 ? v.slice(0, i) + '@' + username + ' ' : v + '@' + username + ' ';
-    input.focus();
-    closeMentionDropdown();
+    const inp = document.getElementById('msgInput');
+    const v = inp.value, i = v.lastIndexOf('@');
+    inp.value = i !== -1 ? v.slice(0, i) + '@' + username + ' ' : v + '@' + username + ' ';
+    inp.focus(); closeMentionDropdown();
   };
-
   let knownUsers = new Set();
   function handleMentionTyping() {
-    const input = document.getElementById('msgInput');
-    const v = input.value, i = v.lastIndexOf('@');
+    const inp = document.getElementById('msgInput');
+    const v = inp.value, i = v.lastIndexOf('@');
     if (i === -1) { closeMentionDropdown(); return; }
     const partial = v.slice(i + 1).toLowerCase();
     document.querySelectorAll('.msg-author').forEach(el => knownUsers.add(el.textContent.replace('@','').trim()));
@@ -231,16 +187,28 @@
     dd.innerHTML = users.map(u => `<div class="mention-option" onclick="mentionUser('${escAttr(u)}')">@${esc(u)}</div>`).join('');
     dd.style.display = 'block';
   }
-  function closeMentionDropdown() {
-    const dd = document.getElementById('mentionDropdown');
-    if (dd) dd.style.display = 'none';
+  function closeMentionDropdown() { const dd = document.getElementById('mentionDropdown'); if (dd) dd.style.display = 'none'; }
+
+  // ═══════════════════════════════════════════
+  // GAME MENU
+  // ═══════════════════════════════════════════
+
+  window.openGameMenu = () => { document.getElementById('gameMenuModal').classList.add('open'); };
+  window.closeGameMenu = () => { document.getElementById('gameMenuModal').classList.remove('open'); };
+  window.launchGame = async (gameId) => {
+    closeGameMenu();
+    if (gameId === 'beautycontest') await bcStart();
+  };
+  function closeAllModals() {
+    document.querySelectorAll('.modal').forEach(m => m.classList.remove('open'));
   }
 
-  // ═══════════════════════════════════════════════════
-  // BEAUTY CONTEST GAME — fully separate from chat logic
-  // ═══════════════════════════════════════════════════
+  // ═══════════════════════════════════════════
+  // BEAUTY CONTEST — Points & Elimination
+  // ═══════════════════════════════════════════
 
   const GAME_REF = () => doc(db, 'gameState', 'beautyContest');
+  const SCORES_REF = () => doc(db, 'gameState', 'bcScores');
 
   async function getGame() {
     const snap = await getDoc(GAME_REF());
@@ -248,69 +216,97 @@
   }
   async function setGame(data) { await setDoc(GAME_REF(), data); }
 
-  async function handleGameCommand(text) {
-    const cmd = text.trim().toLowerCase();
-    if (cmd === '/beautycontest')       await bcStart();
-    else if (cmd === '/join')           await bcJoin();
-    else if (cmd.startsWith('/pick '))  await bcPick(cmd.slice(6).trim());
-    else if (cmd === '/gamehelp')       await postSystem(
-      `🎮 <b>Beauty Contest Commands</b><br>` +
-      `<code>/beautycontest</code> — Start a new round<br>` +
-      `<code>/join</code> — Join the open game<br>` +
-      `<code>/pick &lt;0–100&gt;</code> — Submit your number (decimals OK)<br>` +
-      `<code>/gamehelp</code> — Show this help`
-    );
-    else await postSystem(`❓ Unknown command: <code>${esc(text)}</code> · try <code>/gamehelp</code>`);
+  async function getScores() {
+    const snap = await getDoc(SCORES_REF());
+    return snap.exists() ? snap.data() : {};
   }
+  async function setScores(data) { await setDoc(SCORES_REF(), data); }
 
+  // ── START ──
   async function bcStart() {
     const g = await getGame();
-    if (g.status === 'open')    { await postSystem(`⚠️ Game already open — use <code>/join</code> to enter.`); return; }
-    if (g.status === 'picking') { await postSystem(`⚠️ Game in progress — numbers being submitted.`); return; }
+    if (g.status === 'open')    { await postSystem(`⚠️ A Beauty Contest is already open — click <b>Join Game</b> in the sidebar!`); return; }
+    if (g.status === 'picking') { await postSystem(`⚠️ A game is in progress — numbers are being submitted.`); return; }
+
+    // Fetch current scores to check for eliminated players
+    const scores = await getScores();
+    const myScore = scores[currentUsername] ?? 0;
+    if (myScore <= -10) { await postSystem(`💀 @${esc(currentUsername)}, you've been eliminated! You can't start a new game.`); return; }
+
     await setGame({ status: 'open', host: currentUsername, players: [currentUsername], picks: {}, startedAt: Date.now() });
     await postSystem(
-      `🎯 <b>Beauty Contest</b> started by <b>@${esc(currentUsername)}</b>!<br>` +
-      `Others type <code>/join</code> to enter, then everyone submits with <code>/pick &lt;number&gt;</code> (0–100).<br>` +
-      `📐 <em>Closest to 80% of the average wins.</em>`
+      `<div class="game-announce">` +
+      `<div class="ga-title">🎯 Beauty Contest</div>` +
+      `<div class="ga-body">Started by <b>@${esc(currentUsername)}</b>. ` +
+      `Everyone picks a number 0–100. Closest to <b>80% of the average</b> wins!<br>` +
+      `<b>Points:</b> Winner gets 0 · Others get <span class="pts-neg">−1</span> · Same number: <span class="pts-neg">−2</span> · Eliminated at <span class="pts-neg">−10</span></div>` +
+      `<div class="ga-join-hint">Click <b>🎯 Join Game</b> in the sidebar to enter!</div>` +
+      `</div>`
     );
   }
 
-  async function bcJoin() {
+  // ── JOIN (called from sidebar button) ──
+  window.bcJoinClick = async () => {
     const g = await getGame();
     if (!g || g.status === 'idle' || g.status === 'done') {
-      await postSystem(`ℹ️ No game open. Start one with <code>/beautycontest</code>.`); return;
+      await postSystem(`ℹ️ No game is open right now.`); return;
     }
     if (g.status === 'picking') {
       if (g.players.includes(currentUsername)) {
-        const picked = g.picks?.[currentUsername] !== undefined;
-        await postSystem(picked
-          ? `✅ @${esc(currentUsername)}, you already submitted your number.`
-          : `🎮 You're in — use <code>/pick &lt;number&gt;</code> to submit!`);
+        if (g.picks?.[currentUsername] !== undefined) { await postSystem(`✅ @${esc(currentUsername)}, you already locked in a number.`); return; }
+        showPickerModal(g);
       } else {
-        await postSystem(`⚠️ Submission phase started — can't join now.`);
+        await postSystem(`⚠️ Numbers are already being submitted — can't join now.`);
       }
       return;
     }
-    if (g.players.includes(currentUsername)) { await postSystem(`👋 @${esc(currentUsername)}, you're already in!`); return; }
+    const scores = await getScores();
+    if ((scores[currentUsername] ?? 0) <= -10) {
+      await postSystem(`💀 @${esc(currentUsername)}, you've been eliminated and can't join.`); return;
+    }
+    if (g.players.includes(currentUsername)) {
+      await postSystem(`👋 @${esc(currentUsername)}, you're already in the game!`); return;
+    }
     const players = [...g.players, currentUsername];
     await setGame({ ...g, players });
-    await postSystem(`✅ <b>@${esc(currentUsername)}</b> joined! Players (${players.length}): ${players.map(p => '@' + p).join(', ')}`);
+    await postSystem(`✅ <b>@${esc(currentUsername)}</b> joined the Beauty Contest! (${players.length} players: ${players.map(p => '@' + p).join(', ')})`);
+  };
+
+  // ── PICKER MODAL ──
+  function showPickerModal(g) {
+    if (g.picks?.[currentUsername] !== undefined) return; // already picked
+    const modal = document.getElementById('pickerModal');
+    const display = document.getElementById('pickerDisplay');
+    const slider = document.getElementById('pickerSlider');
+    slider.value = 50;
+    display.textContent = '50';
+    slider.oninput = () => { display.textContent = slider.value; };
+    modal.classList.add('open');
   }
 
-  async function bcPick(valStr) {
+  window.openPickerIfInGame = async () => {
     const g = await getGame();
-    if (!g || g.status === 'idle' || g.status === 'done') {
-      await postSystem(`ℹ️ No active game. Start one with <code>/beautycontest</code>.`); return;
+    if (!g || (g.status !== 'open' && g.status !== 'picking')) return;
+    if (!g.players.includes(currentUsername)) return;
+    if (g.picks?.[currentUsername] !== undefined) return;
+    showPickerModal(g);
+  };
+
+  window.closePickerModal = () => { document.getElementById('pickerModal').classList.remove('open'); };
+
+  window.confirmPick = async () => {
+    const num = parseInt(document.getElementById('pickerSlider').value);
+    document.getElementById('pickerModal').classList.remove('open');
+
+    const g = await getGame();
+    if (!g || (g.status !== 'open' && g.status !== 'picking')) {
+      await postSystem(`ℹ️ No active game to pick for.`); return;
     }
     if (!g.players.includes(currentUsername)) {
-      await postSystem(`⚠️ You haven't joined! Type <code>/join</code> first.`); return;
+      await postSystem(`⚠️ You haven't joined! Click Join Game first.`); return;
     }
     if (g.picks?.[currentUsername] !== undefined) {
       await postSystem(`⚠️ Already submitted <b>${g.picks[currentUsername]}</b>.`); return;
-    }
-    const num = parseFloat(valStr);
-    if (isNaN(num) || num < 0 || num > 100) {
-      await postSystem(`❌ Number must be between <b>0</b> and <b>100</b>. Example: <code>/pick 42.5</code>`); return;
     }
 
     const picks = { ...g.picks, [currentUsername]: num };
@@ -321,9 +317,10 @@
     await postSystem(`🔒 <b>@${esc(currentUsername)}</b> locked in a number. (${submitted}/${total} submitted)`);
 
     if (submitted === total && total >= 2) await bcResolve({ ...g, picks });
-    else if (submitted === total) await postSystem(`⚠️ Need at least 2 players. Waiting for more to <code>/join</code>.`);
-  }
+    else if (submitted === total) await postSystem(`⚠️ Need at least 2 players to resolve.`);
+  };
 
+  // ── RESOLVE ──
   async function bcResolve(g) {
     const { players, picks } = g;
     const nums = players.map(p => picks[p]);
@@ -332,7 +329,7 @@
 
     let winner = null, specialRule = false;
 
-    // Special rule: 2 players, one picks 0, other picks 100 → 100 wins
+    // Special rule: exactly 2 players, 0 vs 100 → 100 wins
     if (players.length === 2) {
       const sorted = [...nums].sort((a, b) => a - b);
       if (sorted[0] === 0 && sorted[1] === 100) {
@@ -340,39 +337,95 @@
         specialRule = true;
       }
     }
-
     if (!winner) {
       let best = Infinity;
       players.forEach(p => { const d = Math.abs(picks[p] - target); if (d < best) { best = d; winner = p; } });
     }
 
-    const rows = players.map(p =>
-      `<div class="result-row${p === winner ? ' result-winner' : ''}">` +
-      `<span class="result-name">@${esc(p)}</span>` +
-      `<span class="result-num">${picks[p]}</span>` +
-      `<span class="result-crown">${p === winner ? '👑' : ''}</span>` +
-      `</div>`
-    ).join('');
+    // Find duplicate numbers
+    const numCount = {};
+    nums.forEach(n => { numCount[n] = (numCount[n] || 0) + 1; });
+    const duplicates = new Set(nums.filter(n => numCount[n] > 1));
+
+    // Apply points
+    const scores = await getScores();
+    const pointChanges = {};
+    players.forEach(p => {
+      const n = picks[p];
+      let delta = 0;
+      if (p === winner) {
+        delta = 0; // winner keeps points
+      } else if (duplicates.has(n)) {
+        delta = -2; // same number penalty
+      } else {
+        delta = -1; // normal loss
+      }
+      pointChanges[p] = delta;
+      scores[p] = (scores[p] ?? 0) + delta;
+    });
+    await setScores(scores);
+
+    // Find eliminated players this round
+    const eliminated = players.filter(p => scores[p] <= -10);
+
+    // Build result rows
+    const rows = players.map(p => {
+      const isWin = p === winner;
+      const isDup = !isWin && duplicates.has(picks[p]);
+      const delta = pointChanges[p];
+      const score = scores[p] ?? 0;
+      const isElim = score <= -10;
+      return `<div class="result-row${isWin ? ' result-winner' : ''}${isElim ? ' result-elim' : ''}">` +
+        `<span class="result-name">@${esc(p)}</span>` +
+        `<span class="result-num">${picks[p]}</span>` +
+        `<span class="result-delta ${delta < 0 ? 'neg' : 'zero'}">${delta === 0 ? '±0' : delta}</span>` +
+        `<span class="result-score">⚡${score}</span>` +
+        `${isWin ? '<span class="result-crown">👑</span>' : ''}` +
+        `${isElim ? '<span class="result-skull">💀</span>' : ''}` +
+        `${isDup ? '<span class="result-dup">×2</span>' : ''}` +
+        `</div>`;
+    }).join('');
+
+    // Check for overall tournament winner (last one standing)
+    const activePlayers = Object.entries(scores).filter(([, s]) => s > -10).map(([p]) => p);
+    const tournamentOver = activePlayers.length === 1;
 
     await setGame({ status: 'idle', host: '', players: [], picks: {} });
-    await postSystem(
+
+    let resultHtml =
       `<div class="game-results">` +
-      `<div class="results-title">🎯 Beauty Contest — Results</div>` +
+      `<div class="results-title">🎯 Beauty Contest — Round Results</div>` +
+      `<div class="results-header-row"><span>Player</span><span>Pick</span><span>Pts</span><span>Total</span><span></span></div>` +
       `<div class="results-grid">${rows}</div>` +
       `<div class="results-stats">` +
-      `<div>Average: <b>${avg.toFixed(2)}</b></div>` +
-      `<div>Target (× 0.8): <b>${target.toFixed(2)}</b></div>` +
+      `<div>Average: <b>${avg.toFixed(2)}</b> · Target (×0.8): <b>${target.toFixed(2)}</b></div>` +
       (specialRule ? `<div class="special-rule">⚡ Special rule: 0 vs 100 → 100 wins!</div>` : '') +
+      (duplicates.size > 0 ? `<div class="dup-note">⚠️ Duplicate numbers: ${[...duplicates].join(', ')} → <b>−2 pts</b> each</div>` : '') +
       `</div>` +
-      `<div class="results-winner">🏆 Winner: <b>@${esc(winner)}</b></div>` +
-      `</div>`
-    );
+      `<div class="results-winner">🏆 Round winner: <b>@${esc(winner)}</b></div>`;
+
+    if (eliminated.length > 0) {
+      resultHtml += `<div class="elim-notice">💀 Eliminated: ${eliminated.map(p => `<b>@${esc(p)}</b>`).join(', ')}</div>`;
+    }
+    if (tournamentOver) {
+      resultHtml += `<div class="tournament-winner">🎉 Tournament Over! <b>@${esc(activePlayers[0])}</b> is the last player standing!</div>`;
+      // Reset all scores for new tournament
+      await setScores({});
+    }
+    resultHtml += `</div>`;
+
+    await postSystem(resultHtml);
   }
 
-  // ── GAME PANEL (live sidebar) ──
+  // ── GAME PANEL SIDEBAR ──
   function subscribeToGame() {
+    // Listen to game state
     unsubscribeGame = onSnapshot(GAME_REF(), snap => {
       renderGamePanel(snap.exists() ? snap.data() : null);
+    });
+    // Also listen to scores
+    onSnapshot(SCORES_REF(), snap => {
+      renderScoreboard(snap.exists() ? snap.data() : {});
     });
   }
 
@@ -381,10 +434,16 @@
     const badge = document.getElementById('gameBadge');
 
     if (!g || g.status === 'idle' || g.status === 'done') {
-      panel.innerHTML = `<div class="gp-title">🎯 Beauty Contest</div>
-        <div class="gp-hint">Type <code>/beautycontest</code> to start a round.<br><br>
-        Others join with <code>/join</code>, then everyone picks with <code>/pick 0–100</code>.</div>`;
       badge.style.display = 'none';
+      panel.innerHTML = `
+        <div class="gp-section">
+          <div class="gp-title">🎮 Games</div>
+          <button class="gp-launch-btn" onclick="openGameMenu()">Browse Games</button>
+        </div>
+        <div class="gp-section" id="scoreboard-section">
+          <div class="gp-sub-title">📊 Leaderboard</div>
+          <div id="scoreboardPanel"></div>
+        </div>`;
       return;
     }
 
@@ -392,26 +451,49 @@
     const inGame = g.players?.includes(currentUsername);
     const hasPicked = g.picks?.[currentUsername] !== undefined;
     const pickCount = Object.keys(g.picks || {}).length;
+    const isElim = false; // checked via scores
 
-    panel.innerHTML = `<div class="gp-header">
-        <span class="gp-title">🎯 Beauty Contest</span>
-        <span class="gp-status ${g.status}">${g.status === 'open' ? 'OPEN' : 'PICKING'}</span>
+    panel.innerHTML = `
+      <div class="gp-section">
+        <div class="gp-header">
+          <span class="gp-title">🎯 Beauty Contest</span>
+          <span class="gp-status ${g.status}">${g.status === 'open' ? 'OPEN' : 'PICKING'}</span>
+        </div>
+        <div class="gp-players">
+          ${(g.players || []).map(p => {
+            const done = g.picks?.[p] !== undefined;
+            return `<div class="gp-player${done ? ' picked' : ''}">
+              <span class="gp-dot ${done ? 'done' : 'wait'}"></span>@${esc(p)}${done ? ' ✓' : ''}
+            </div>`;
+          }).join('')}
+        </div>
+        <div class="gp-progress">${pickCount} / ${g.players.length} submitted</div>
+        ${!inGame && g.status === 'open' ? `<button class="gp-join-btn" onclick="bcJoinClick()">🎯 Join Game</button>` : ''}
+        ${inGame && !hasPicked ? `<button class="gp-pick-btn" onclick="openPickerIfInGame()">🎲 Pick Number</button>` : ''}
+        ${hasPicked ? `<div class="gp-action picked-done">✅ Locked in!</div>` : ''}
       </div>
-      <div class="gp-players">
-        ${(g.players || []).map(p => {
-          const done = g.picks?.[p] !== undefined;
-          return `<div class="gp-player${done ? ' picked' : ''}">
-            <span class="gp-dot ${done ? 'done' : 'wait'}"></span>@${esc(p)}${done ? ' ✓' : ''}
-          </div>`;
-        }).join('')}
-      </div>
-      <div class="gp-progress">${pickCount} / ${g.players.length} submitted</div>
-      ${!inGame && g.status === 'open' ? `<div class="gp-action">→ <code>/join</code> to enter</div>` : ''}
-      ${inGame && !hasPicked ? `<div class="gp-action">→ <code>/pick &lt;0–100&gt;</code></div>` : ''}
-      ${hasPicked ? `<div class="gp-action picked-done">✅ Locked in!</div>` : ''}`;
+      <div class="gp-section" id="scoreboard-section">
+        <div class="gp-sub-title">📊 Leaderboard</div>
+        <div id="scoreboardPanel"></div>
+      </div>`;
   }
 
-  // ── UI helpers ──
+  function renderScoreboard(scores) {
+    const el = document.getElementById('scoreboardPanel');
+    if (!el) return;
+    const entries = Object.entries(scores).sort((a, b) => b[1] - a[1]);
+    if (!entries.length) { el.innerHTML = `<div class="sb-empty">No scores yet</div>`; return; }
+    el.innerHTML = entries.map(([p, s], i) => {
+      const elim = s <= -10;
+      return `<div class="sb-row${elim ? ' sb-elim' : ''}">
+        <span class="sb-rank">${elim ? '💀' : (i + 1) + '.'}</span>
+        <span class="sb-name">@${esc(p)}</span>
+        <span class="sb-score ${s < 0 ? 'neg' : s > 0 ? 'pos' : ''}">${s}</span>
+      </div>`;
+    }).join('');
+  }
+
+  // ── UI ──
   function showApp() {
     document.getElementById('authSection').style.display = 'none';
     document.getElementById('appSection').style.display = 'flex';
@@ -425,181 +507,86 @@
   }
   function setAuthStatus(msg, type) {
     const el = document.getElementById('authStatus');
-    el.textContent = msg;
-    el.className = 'auth-status ' + type;
-  }
-  function showHintError(msg) {
-    const el = document.getElementById('sendHint');
-    const orig = el.innerHTML;
-    el.textContent = msg;
-    el.style.color = 'var(--error)';
-    setTimeout(() => { el.innerHTML = orig; el.style.color = ''; }, 5000);
+    el.textContent = msg; el.className = 'auth-status ' + type;
   }
 
   window.toggleGamePanel = () => document.getElementById('gameSidebar').classList.toggle('open');
 
-  // Boot — just render the login screen
+  // Boot
   renderUserList();
 </script>
 
 <style>
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 :root {
-  --bg: #0e0e11;
-  --surface: #18181f;
-  --surface2: #202028;
-  --border: #2c2c38;
-  --accent: #e8ff47;
-  --accent2: #7c6fff;
-  --mention-bg: rgba(124,111,255,0.18);
-  --mention-me-bg: rgba(232,255,71,0.18);
-  --text: #efefef;
-  --muted: #666;
-  --error: #ff5555;
-  --success: #50fa7b;
-  --me-bubble: #2a2a40;
-  --other-bubble: #1e1e28;
-  --gold: #ffd700;
+  --bg: #0e0e11; --surface: #18181f; --surface2: #202028; --border: #2c2c38;
+  --accent: #e8ff47; --accent2: #7c6fff;
+  --mention-bg: rgba(124,111,255,0.18); --mention-me-bg: rgba(232,255,71,0.18);
+  --text: #efefef; --muted: #666; --error: #ff5555; --success: #50fa7b;
+  --me-bubble: #2a2a40; --other-bubble: #1e1e28; --gold: #ffd700;
 }
 html, body { height: 100%; }
-body {
-  font-family: 'IBM Plex Mono', monospace;
-  background: var(--bg); color: var(--text);
-  display: flex; flex-direction: column; height: 100vh; overflow: hidden;
-}
+body { font-family: 'IBM Plex Mono', monospace; background: var(--bg); color: var(--text); display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
 
-/* AUTH */
-#authSection {
-  display: flex; align-items: center; justify-content: center;
-  height: 100vh; padding: 1rem;
-}
-.auth-card {
-  background: var(--surface); border: 1px solid var(--border);
-  border-radius: 10px; padding: 2rem; width: 100%; max-width: 420px;
-}
+/* ── AUTH ── */
+#authSection { display: flex; align-items: center; justify-content: center; height: 100vh; padding: 1rem; }
+.auth-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 2rem; width: 100%; max-width: 420px; }
 .auth-logo { font-family: 'Syne', sans-serif; font-size: 1.6rem; font-weight: 800; margin-bottom: 0.25rem; }
 .auth-logo span { color: var(--accent); }
 .auth-sub { color: var(--muted); font-size: 0.75rem; margin-bottom: 1.5rem; }
-.auth-section-label {
-  font-size: 0.62rem; letter-spacing: 0.12em; text-transform: uppercase;
-  color: var(--muted); margin-bottom: 0.55rem;
-}
-.saved-users {
-  display: flex; flex-direction: column; gap: 0.35rem;
-  margin-bottom: 1.25rem; max-height: 230px; overflow-y: auto;
-}
+.auth-section-label { font-size: 0.62rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); margin-bottom: 0.55rem; }
+.saved-users { display: flex; flex-direction: column; gap: 0.35rem; margin-bottom: 1.25rem; max-height: 230px; overflow-y: auto; }
 .saved-users::-webkit-scrollbar { width: 3px; }
 .saved-users::-webkit-scrollbar-thumb { background: var(--border); }
 .no-users { font-size: 0.75rem; color: var(--muted); padding: 0.3rem 0; }
 .user-chip-wrap { display: flex; align-items: center; gap: 0.4rem; }
-.user-chip {
-  flex: 1; display: flex; align-items: center; gap: 0.65rem;
-  background: var(--surface2); border: 1px solid var(--border);
-  color: var(--text); font-family: 'IBM Plex Mono', monospace;
-  font-size: 0.82rem; padding: 0.5rem 0.75rem; border-radius: 7px;
-  cursor: pointer; text-align: left; transition: 0.15s;
-}
+.user-chip { flex: 1; display: flex; align-items: center; gap: 0.65rem; background: var(--surface2); border: 1px solid var(--border); color: var(--text); font-family: 'IBM Plex Mono', monospace; font-size: 0.82rem; padding: 0.5rem 0.75rem; border-radius: 7px; cursor: pointer; text-align: left; transition: 0.15s; }
 .user-chip:hover { border-color: var(--accent); background: #252530; }
-.chip-avatar {
-  width: 26px; height: 26px; border-radius: 50%;
-  background: var(--accent2); color: #000;
-  display: flex; align-items: center; justify-content: center;
-  font-weight: 700; font-size: 0.7rem; flex-shrink: 0;
-}
-.chip-del {
-  background: transparent; border: 1px solid #3a1818; color: var(--muted);
-  font-size: 1rem; width: 28px; height: 28px; border-radius: 5px;
-  cursor: pointer; display: flex; align-items: center; justify-content: center;
-  transition: 0.15s; flex-shrink: 0;
-}
+.chip-avatar { width: 26px; height: 26px; border-radius: 50%; background: var(--accent2); color: #000; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 0.7rem; flex-shrink: 0; }
+.chip-del { background: transparent; border: 1px solid #3a1818; color: var(--muted); font-size: 1rem; width: 28px; height: 28px; border-radius: 5px; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: 0.15s; flex-shrink: 0; }
 .chip-del:hover { background: #3a1818; color: var(--error); }
 .auth-divider { border: none; border-top: 1px solid var(--border); margin: 1rem 0; }
 .create-row { display: flex; gap: 0.5rem; }
-.create-row input {
-  flex: 1; background: var(--bg); border: 1px solid var(--border);
-  color: var(--text); font-family: 'IBM Plex Mono', monospace;
-  font-size: 0.85rem; padding: 0.65rem 0.8rem; border-radius: 5px;
-  outline: none; transition: border-color 0.2s;
-}
+.create-row input { flex: 1; background: var(--bg); border: 1px solid var(--border); color: var(--text); font-family: 'IBM Plex Mono', monospace; font-size: 0.85rem; padding: 0.65rem 0.8rem; border-radius: 5px; outline: none; transition: border-color 0.2s; }
 .create-row input:focus { border-color: var(--accent2); }
-.btn-primary {
-  background: var(--accent); color: #000; font-family: 'IBM Plex Mono', monospace;
-  font-weight: 700; font-size: 0.8rem; padding: 0.6rem 1.1rem;
-  border: none; border-radius: 5px; cursor: pointer; transition: 0.15s; white-space: nowrap;
-}
+.btn-primary { background: var(--accent); color: #000; font-family: 'IBM Plex Mono', monospace; font-weight: 700; font-size: 0.8rem; padding: 0.6rem 1.1rem; border: none; border-radius: 5px; cursor: pointer; transition: 0.15s; white-space: nowrap; }
 .btn-primary:hover { background: #d4eb2f; }
-.auth-status {
-  font-size: 0.75rem; margin-top: 0.75rem; padding: 0.5rem 0.75rem;
-  border-radius: 4px; background: #1a1a22; border-left: 3px solid var(--muted); min-height: 1.8rem;
-}
+.auth-status { font-size: 0.75rem; margin-top: 0.75rem; padding: 0.5rem 0.75rem; border-radius: 4px; background: #1a1a22; border-left: 3px solid var(--muted); min-height: 1.8rem; }
 .auth-status.error { border-left-color: var(--error); color: var(--error); }
-.auth-status.info  { border-left-color: var(--accent2); color: var(--accent2); }
+.auth-status.info { border-left-color: var(--accent2); color: var(--accent2); }
 
-/* APP */
+/* ── APP ── */
 #appSection { display: none; flex-direction: column; height: 100vh; }
-.topbar {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 0.75rem 1.25rem; background: var(--surface);
-  border-bottom: 1px solid var(--border); flex-shrink: 0;
-}
+.topbar { display: flex; align-items: center; justify-content: space-between; padding: 0.75rem 1.25rem; background: var(--surface); border-bottom: 1px solid var(--border); flex-shrink: 0; }
 .topbar-left { display: flex; align-items: center; gap: 0.75rem; }
 .topbar-logo { font-family: 'Syne', sans-serif; font-weight: 800; font-size: 1.1rem; }
 .topbar-logo span { color: var(--accent); }
-.channel-tag {
-  font-size: 0.72rem; color: var(--muted);
-  background: var(--surface2); border: 1px solid var(--border);
-  padding: 0.2rem 0.5rem; border-radius: 3px;
-}
+.channel-tag { font-size: 0.72rem; color: var(--muted); background: var(--surface2); border: 1px solid var(--border); padding: 0.2rem 0.5rem; border-radius: 3px; }
 .topbar-right { display: flex; align-items: center; gap: 0.75rem; font-size: 0.78rem; }
 .current-user { color: var(--accent2); }
-.btn-game {
-  position: relative; background: var(--surface2); border: 1px solid var(--border);
-  color: var(--text); font-family: 'IBM Plex Mono', monospace;
-  font-size: 0.72rem; padding: 0.3rem 0.65rem; border-radius: 3px; cursor: pointer; transition: 0.15s;
-}
+.btn-game { position: relative; background: var(--surface2); border: 1px solid var(--border); color: var(--text); font-family: 'IBM Plex Mono', monospace; font-size: 0.72rem; padding: 0.3rem 0.65rem; border-radius: 3px; cursor: pointer; transition: 0.15s; }
 .btn-game:hover { border-color: var(--accent); color: var(--accent); }
-#gameBadge {
-  display: none; position: absolute; top: -4px; right: -4px;
-  width: 9px; height: 9px; border-radius: 50%;
-  background: var(--accent); border: 2px solid var(--bg);
-  animation: pulse 1.5s infinite;
-}
+#gameBadge { display: none; position: absolute; top: -4px; right: -4px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); border: 2px solid var(--bg); animation: pulse 1.5s infinite; }
 @keyframes pulse { 0%,100%{transform:scale(1);opacity:1} 50%{transform:scale(1.3);opacity:.6} }
-.btn-switch {
-  background: transparent; border: 1px solid var(--border); color: var(--muted);
-  font-family: 'IBM Plex Mono', monospace; font-size: 0.72rem;
-  padding: 0.3rem 0.6rem; border-radius: 3px; cursor: pointer; transition: 0.15s;
-}
+.btn-switch { background: transparent; border: 1px solid var(--border); color: var(--muted); font-family: 'IBM Plex Mono', monospace; font-size: 0.72rem; padding: 0.3rem 0.6rem; border-radius: 3px; cursor: pointer; transition: 0.15s; }
 .btn-switch:hover { border-color: var(--accent2); color: var(--accent2); }
 
-/* MAIN */
+/* ── MAIN ── */
 .main-area { display: flex; flex: 1; overflow: hidden; }
 .chat-column { display: flex; flex-direction: column; flex: 1; overflow: hidden; }
-
-#chatBox {
-  flex: 1; overflow-y: auto; padding: 1rem 1rem 0.5rem;
-  display: flex; flex-direction: column; gap: 0.4rem; scroll-behavior: smooth;
-}
+#chatBox { flex: 1; overflow-y: auto; padding: 1rem 1rem 0.5rem; display: flex; flex-direction: column; gap: 0.4rem; scroll-behavior: smooth; }
 #chatBox::-webkit-scrollbar { width: 4px; }
 #chatBox::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
 
-/* MESSAGES */
+/* ── MESSAGES ── */
 .msg { display: flex; }
 .msg-me { justify-content: flex-end; }
 .msg-other { justify-content: flex-start; }
 .msg-system { justify-content: center; }
-.msg-bubble {
-  max-width: 70%; padding: 0.55rem 0.8rem; border-radius: 10px;
-  font-size: 0.85rem; line-height: 1.5; word-break: break-word;
-}
+.msg-bubble { max-width: 70%; padding: 0.55rem 0.8rem; border-radius: 10px; font-size: 0.85rem; line-height: 1.5; word-break: break-word; }
 .msg-me .msg-bubble { background: var(--me-bubble); border: 1px solid #3a3a55; border-bottom-right-radius: 3px; }
 .msg-other .msg-bubble { background: var(--other-bubble); border: 1px solid var(--border); border-bottom-left-radius: 3px; }
-.msg-system-bubble {
-  background: linear-gradient(135deg,#1a1a2e,#16213e);
-  border: 1px solid #2e2e4e; border-radius: 8px;
-  padding: 0.65rem 1rem; font-size: 0.8rem; color: #b0b0cc;
-  max-width: 88%; line-height: 1.65;
-}
+.msg-system-bubble { background: linear-gradient(135deg,#1a1a2e,#16213e); border: 1px solid #2e2e4e; border-radius: 8px; padding: 0.65rem 1rem; font-size: 0.8rem; color: #b0b0cc; max-width: 90%; line-height: 1.65; }
 .msg-system-bubble code { background: #252538; padding: 0 3px; border-radius: 3px; color: var(--accent2); font-size: 0.77rem; }
 .msg-system-bubble b { color: var(--text); }
 .msg-author { font-size: 0.68rem; color: var(--accent2); margin-bottom: 0.2rem; cursor: pointer; display: inline-block; }
@@ -608,90 +595,126 @@ body {
 .mention { background: var(--mention-bg); color: var(--accent2); border-radius: 3px; padding: 0 3px; font-weight: 600; }
 .mention-me { background: var(--mention-me-bg); color: var(--accent); }
 
-/* GAME RESULTS */
-.game-results { font-family: 'IBM Plex Mono', monospace; }
-.results-title { font-family: 'Syne',sans-serif; font-weight: 800; font-size: 0.92rem; color: var(--accent); margin-bottom: 0.65rem; }
-.results-grid { display: flex; flex-direction: column; gap: 0.25rem; margin-bottom: 0.65rem; }
-.result-row {
-  display: flex; align-items: center; gap: 0.5rem; font-size: 0.8rem;
-  padding: 0.3rem 0.5rem; border-radius: 4px; background: rgba(255,255,255,0.03);
-}
-.result-row.result-winner { background: rgba(255,215,0,0.1); border: 1px solid rgba(255,215,0,0.25); }
-.result-name { flex: 1; color: var(--accent2); }
-.result-winner .result-name { color: var(--gold); }
-.result-num { font-weight: 700; min-width: 36px; text-align: right; }
-.result-crown { margin-left: 0.2rem; min-width: 1.2rem; }
-.results-stats {
-  font-size: 0.75rem; color: var(--muted); display: flex; flex-direction: column; gap: 0.15rem;
-  border-top: 1px solid var(--border); padding-top: 0.5rem; margin-bottom: 0.5rem;
-}
-.results-stats b { color: var(--text); }
-.special-rule { color: #ff9f43; margin-top: 0.2rem; }
-.results-winner { font-size: 0.85rem; color: var(--gold); font-weight: 700; }
+/* ── GAME ANNOUNCE ── */
+.game-announce { font-family: 'IBM Plex Mono', monospace; }
+.ga-title { font-family: 'Syne', sans-serif; font-weight: 800; font-size: 1rem; color: var(--accent); margin-bottom: 0.4rem; }
+.ga-body { font-size: 0.78rem; color: #c0c0d8; line-height: 1.7; margin-bottom: 0.5rem; }
+.ga-join-hint { font-size: 0.75rem; color: var(--accent2); font-weight: 600; }
+.pts-neg { color: var(--error); }
 
-/* GAME SIDEBAR */
-#gameSidebar {
-  width: 0; overflow: hidden; background: var(--surface);
-  border-left: 1px solid var(--border); transition: width 0.25s ease;
-  flex-shrink: 0; display: flex; flex-direction: column;
-}
-#gameSidebar.open { width: 220px; }
-#gamePanel { padding: 1rem; flex: 1; overflow-y: auto; font-size: 0.8rem; }
-.gp-title { font-family: 'Syne',sans-serif; font-weight: 800; font-size: 0.85rem; color: var(--accent); margin-bottom: 0.45rem; }
-.gp-hint { font-size: 0.7rem; color: var(--muted); line-height: 1.7; }
-.gp-hint code { color: var(--accent2); background: var(--surface2); padding: 0 2px; border-radius: 2px; }
-.gp-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.6rem; }
-.gp-status {
-  font-size: 0.58rem; letter-spacing: 0.1em; font-weight: 700; text-transform: uppercase;
-  padding: 0.15rem 0.4rem; border-radius: 3px;
-}
+/* ── GAME RESULTS ── */
+.game-results { font-family: 'IBM Plex Mono', monospace; }
+.results-title { font-family: 'Syne', sans-serif; font-weight: 800; font-size: 0.92rem; color: var(--accent); margin-bottom: 0.5rem; }
+.results-header-row { display: grid; grid-template-columns: 1fr 40px 40px 52px 24px; gap: 0.3rem; font-size: 0.65rem; color: var(--muted); padding: 0 0.4rem 0.25rem; border-bottom: 1px solid var(--border); margin-bottom: 0.25rem; }
+.results-grid { display: flex; flex-direction: column; gap: 0.2rem; margin-bottom: 0.55rem; }
+.result-row { display: grid; grid-template-columns: 1fr 40px 40px 52px 24px; align-items: center; gap: 0.3rem; font-size: 0.8rem; padding: 0.28rem 0.4rem; border-radius: 4px; background: rgba(255,255,255,0.03); }
+.result-row.result-winner { background: rgba(255,215,0,0.1); border: 1px solid rgba(255,215,0,0.25); }
+.result-row.result-elim { opacity: 0.5; }
+.result-name { color: var(--accent2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.result-winner .result-name { color: var(--gold); }
+.result-num { font-weight: 700; text-align: center; }
+.result-delta { font-weight: 700; text-align: center; }
+.result-delta.neg { color: var(--error); }
+.result-delta.zero { color: var(--success); }
+.result-score { font-size: 0.72rem; color: var(--muted); text-align: center; }
+.result-crown, .result-skull, .result-dup { font-size: 0.8rem; text-align: center; }
+.result-dup { color: #ff9f43; font-size: 0.65rem; font-weight: 700; }
+.results-stats { font-size: 0.73rem; color: var(--muted); border-top: 1px solid var(--border); padding-top: 0.45rem; margin-bottom: 0.45rem; display: flex; flex-direction: column; gap: 0.2rem; }
+.results-stats b { color: var(--text); }
+.special-rule { color: #ff9f43; }
+.dup-note { color: #ff9f43; }
+.results-winner { font-size: 0.85rem; color: var(--gold); font-weight: 700; margin-bottom: 0.3rem; }
+.elim-notice { font-size: 0.78rem; color: var(--error); margin-top: 0.3rem; }
+.tournament-winner { font-size: 0.88rem; color: var(--accent); font-weight: 700; margin-top: 0.5rem; padding: 0.4rem 0.6rem; background: rgba(232,255,71,0.1); border: 1px solid rgba(232,255,71,0.3); border-radius: 5px; }
+
+/* ── SIDEBAR ── */
+#gameSidebar { width: 0; overflow: hidden; background: var(--surface); border-left: 1px solid var(--border); transition: width 0.25s ease; flex-shrink: 0; display: flex; flex-direction: column; }
+#gameSidebar.open { width: 230px; }
+#gamePanel { padding: 0.85rem; flex: 1; overflow-y: auto; font-size: 0.8rem; }
+#gamePanel::-webkit-scrollbar { width: 3px; }
+#gamePanel::-webkit-scrollbar-thumb { background: var(--border); }
+.gp-section { margin-bottom: 1rem; padding-bottom: 1rem; border-bottom: 1px solid var(--border); }
+.gp-section:last-child { border-bottom: none; }
+.gp-title { font-family: 'Syne', sans-serif; font-weight: 800; font-size: 0.85rem; color: var(--accent); margin-bottom: 0.5rem; }
+.gp-sub-title { font-size: 0.7rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); margin-bottom: 0.45rem; }
+.gp-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem; }
+.gp-status { font-size: 0.58rem; letter-spacing: 0.1em; font-weight: 700; text-transform: uppercase; padding: 0.15rem 0.4rem; border-radius: 3px; }
 .gp-status.open { background: rgba(80,250,123,0.15); color: var(--success); }
 .gp-status.picking { background: rgba(255,159,67,0.15); color: #ff9f43; }
-.gp-players { display: flex; flex-direction: column; gap: 0.3rem; margin-bottom: 0.55rem; }
+.gp-players { display: flex; flex-direction: column; gap: 0.28rem; margin-bottom: 0.45rem; }
 .gp-player { font-size: 0.74rem; display: flex; align-items: center; gap: 0.4rem; color: var(--muted); }
 .gp-player.picked { color: var(--text); }
 .gp-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
 .gp-dot.wait { background: var(--border); }
 .gp-dot.done { background: var(--success); }
 .gp-progress { font-size: 0.67rem; color: var(--muted); margin-bottom: 0.5rem; }
-.gp-action { font-size: 0.7rem; color: var(--accent2); line-height: 1.6; }
-.gp-action code { background: var(--surface2); padding: 0 2px; border-radius: 2px; }
+.gp-action { font-size: 0.7rem; line-height: 1.6; }
 .gp-action.picked-done { color: var(--success); }
+.gp-launch-btn { width: 100%; background: var(--accent); color: #000; font-family: 'IBM Plex Mono', monospace; font-weight: 700; font-size: 0.75rem; padding: 0.5rem; border: none; border-radius: 5px; cursor: pointer; transition: 0.15s; }
+.gp-launch-btn:hover { background: #d4eb2f; }
+.gp-join-btn { width: 100%; background: linear-gradient(135deg, #7c6fff, #5a4de0); color: #fff; font-family: 'IBM Plex Mono', monospace; font-weight: 700; font-size: 0.75rem; padding: 0.5rem; border: none; border-radius: 5px; cursor: pointer; transition: 0.15s; margin-bottom: 0.4rem; }
+.gp-join-btn:hover { background: linear-gradient(135deg, #9080ff, #6a5df0); }
+.gp-pick-btn { width: 100%; background: linear-gradient(135deg, #ff9f43, #e17020); color: #fff; font-family: 'IBM Plex Mono', monospace; font-weight: 700; font-size: 0.75rem; padding: 0.5rem; border: none; border-radius: 5px; cursor: pointer; transition: 0.15s; margin-bottom: 0.4rem; }
+.gp-pick-btn:hover { filter: brightness(1.1); }
 
-/* INPUT */
-#inputArea {
-  position: relative; padding: 0.75rem 1rem;
-  background: var(--surface); border-top: 1px solid var(--border); flex-shrink: 0;
-}
+/* ── SCOREBOARD ── */
+.sb-empty { font-size: 0.7rem; color: var(--muted); }
+.sb-row { display: flex; align-items: center; gap: 0.4rem; font-size: 0.74rem; padding: 0.22rem 0; border-bottom: 1px solid rgba(255,255,255,0.04); }
+.sb-row.sb-elim { opacity: 0.45; }
+.sb-rank { color: var(--muted); font-size: 0.65rem; min-width: 20px; }
+.sb-name { flex: 1; color: var(--accent2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-score { font-weight: 700; min-width: 28px; text-align: right; }
+.sb-score.neg { color: var(--error); }
+.sb-score.pos { color: var(--success); }
+
+/* ── INPUT ── */
+#inputArea { position: relative; padding: 0.75rem 1rem; background: var(--surface); border-top: 1px solid var(--border); flex-shrink: 0; }
 .input-row { display: flex; gap: 0.6rem; align-items: flex-end; }
-#msgInput {
-  flex: 1; background: var(--surface2); border: 1px solid var(--border);
-  color: var(--text); font-family: 'IBM Plex Mono', monospace; font-size: 0.85rem;
-  padding: 0.65rem 0.8rem; border-radius: 6px; outline: none; resize: none;
-  min-height: 42px; max-height: 120px; line-height: 1.5; transition: border-color 0.2s;
-}
+#msgInput { flex: 1; background: var(--surface2); border: 1px solid var(--border); color: var(--text); font-family: 'IBM Plex Mono', monospace; font-size: 0.85rem; padding: 0.65rem 0.8rem; border-radius: 6px; outline: none; resize: none; min-height: 42px; max-height: 120px; line-height: 1.5; transition: border-color 0.2s; }
 #msgInput:focus { border-color: var(--accent2); }
-.send-btn {
-  background: var(--accent); color: #000; font-family: 'IBM Plex Mono', monospace;
-  font-weight: 700; font-size: 0.8rem; padding: 0.6rem 1rem;
-  border: none; border-radius: 6px; cursor: pointer; flex-shrink: 0; transition: 0.15s; height: 42px;
-}
+.send-btn { background: var(--accent); color: #000; font-family: 'IBM Plex Mono', monospace; font-weight: 700; font-size: 0.8rem; padding: 0.6rem 1rem; border: none; border-radius: 6px; cursor: pointer; flex-shrink: 0; transition: 0.15s; height: 42px; }
 .send-btn:hover { background: #d4eb2f; }
 #sendHint { font-size: 0.63rem; color: var(--muted); margin-top: 0.4rem; }
-#sendHint code { color: var(--accent2); }
-.mention-dropdown {
-  position: absolute; bottom: 100%; left: 1rem; right: 5rem;
-  background: var(--surface); border: 1px solid var(--accent2); border-radius: 6px;
-  overflow: hidden; display: none; z-index: 10; margin-bottom: 4px;
-  box-shadow: 0 -4px 20px rgba(0,0,0,0.4);
-}
+.mention-dropdown { position: absolute; bottom: 100%; left: 1rem; right: 5rem; background: var(--surface); border: 1px solid var(--accent2); border-radius: 6px; overflow: hidden; display: none; z-index: 10; margin-bottom: 4px; box-shadow: 0 -4px 20px rgba(0,0,0,0.4); }
 .mention-option { padding: 0.55rem 0.8rem; font-size: 0.8rem; color: var(--accent2); cursor: pointer; transition: background 0.1s; }
 .mention-option:hover { background: var(--mention-bg); }
-.chat-empty {
-  text-align: center; color: var(--muted); font-size: 0.78rem;
-  margin: auto; padding: 2rem; line-height: 2.2;
-}
-.chat-empty strong { color: var(--accent); display: block; font-family: 'Syne',sans-serif; font-size: 1rem; margin-bottom: 0.5rem; }
+.chat-empty { text-align: center; color: var(--muted); font-size: 0.78rem; margin: auto; padding: 2rem; line-height: 2.2; }
+.chat-empty strong { color: var(--accent); display: block; font-family: 'Syne', sans-serif; font-size: 1rem; margin-bottom: 0.5rem; }
+
+/* ── MODALS ── */
+.modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.7); backdrop-filter: blur(4px); z-index: 100; display: none; align-items: center; justify-content: center; padding: 1rem; }
+.modal-overlay.open { display: flex; }
+.modal-box { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 1.5rem; width: 100%; position: relative; animation: modalIn 0.2s ease; }
+@keyframes modalIn { from { transform: scale(0.93); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+.modal-close { position: absolute; top: 0.75rem; right: 0.75rem; background: transparent; border: none; color: var(--muted); font-size: 1.2rem; cursor: pointer; padding: 0.2rem 0.4rem; border-radius: 3px; }
+.modal-close:hover { color: var(--text); }
+.modal-title { font-family: 'Syne', sans-serif; font-weight: 800; font-size: 1.1rem; color: var(--accent); margin-bottom: 0.3rem; }
+.modal-sub { font-size: 0.72rem; color: var(--muted); margin-bottom: 1.25rem; }
+
+/* ── GAME MENU MODAL ── */
+#gameMenuModal .modal-box { max-width: 380px; }
+.game-list { display: flex; flex-direction: column; gap: 0.6rem; }
+.game-card { display: flex; align-items: center; gap: 1rem; background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; padding: 0.85rem 1rem; cursor: pointer; transition: 0.15s; }
+.game-card:hover { border-color: var(--accent); background: #252530; }
+.game-card-icon { font-size: 1.8rem; flex-shrink: 0; }
+.game-card-info { flex: 1; }
+.game-card-name { font-family: 'Syne', sans-serif; font-weight: 700; font-size: 0.9rem; color: var(--text); margin-bottom: 0.2rem; }
+.game-card-desc { font-size: 0.68rem; color: var(--muted); line-height: 1.5; }
+.game-card-badge { font-size: 0.6rem; background: rgba(232,255,71,0.15); color: var(--accent); padding: 0.1rem 0.4rem; border-radius: 3px; font-weight: 700; }
+
+/* ── PICKER MODAL ── */
+#pickerModal .modal-box { max-width: 360px; }
+.picker-display { text-align: center; font-family: 'Syne', sans-serif; font-size: 4rem; font-weight: 800; color: var(--accent); margin: 0.5rem 0 1rem; line-height: 1; }
+.picker-labels { display: flex; justify-content: space-between; font-size: 0.65rem; color: var(--muted); margin-bottom: 0.3rem; }
+.picker-slider { width: 100%; -webkit-appearance: none; appearance: none; height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--accent2), var(--accent)); outline: none; cursor: pointer; margin-bottom: 1.25rem; }
+.picker-slider::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); border: 3px solid var(--bg); cursor: pointer; box-shadow: 0 0 0 2px var(--accent2); }
+.picker-slider::-moz-range-thumb { width: 22px; height: 22px; border-radius: 50%; background: var(--accent); border: 3px solid var(--bg); cursor: pointer; }
+.picker-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.35rem; margin-bottom: 1.25rem; }
+.picker-preset { background: var(--surface2); border: 1px solid var(--border); color: var(--muted); font-family: 'IBM Plex Mono', monospace; font-size: 0.75rem; padding: 0.3rem; border-radius: 4px; cursor: pointer; transition: 0.12s; text-align: center; }
+.picker-preset:hover { border-color: var(--accent2); color: var(--accent2); }
+.picker-confirm { width: 100%; background: var(--accent); color: #000; font-family: 'IBM Plex Mono', monospace; font-weight: 700; font-size: 0.88rem; padding: 0.7rem; border: none; border-radius: 7px; cursor: pointer; transition: 0.15s; }
+.picker-confirm:hover { background: #d4eb2f; }
+.picker-hint { text-align: center; font-size: 0.65rem; color: var(--muted); margin-top: 0.5rem; }
 </style>
 </head>
 <body>
@@ -701,16 +724,12 @@ body {
   <div class="auth-card">
     <div class="auth-logo">chat<span>.</span>app</div>
     <div class="auth-sub">Pick who you are to join the conversation</div>
-
     <div class="auth-section-label">Continue as</div>
     <div class="saved-users" id="savedUserList"></div>
-
     <hr class="auth-divider">
-
     <div class="auth-section-label">New user</div>
     <div class="create-row">
-      <input type="text" id="newUsername" placeholder="Choose a username..."
-        autocomplete="off" maxlength="24" onkeydown="handleNewUsernameKey(event)" />
+      <input type="text" id="newUsername" placeholder="Choose a username..." autocomplete="off" maxlength="24" onkeydown="handleNewUsernameKey(event)" />
       <button class="btn-primary" onclick="createAccount()">Enter</button>
     </div>
     <div id="authStatus" class="auth-status"></div>
@@ -725,9 +744,9 @@ body {
       <div class="channel-tag"># general</div>
     </div>
     <div class="topbar-right">
-      <button class="btn-game" onclick="toggleGamePanel()">🎯 Game<span id="gameBadge"></span></button>
+      <button class="btn-game" onclick="toggleGamePanel()">🎮 Games<span id="gameBadge"></span></button>
       <span class="current-user">@<span id="headerUsername"></span></span>
-      <button class="btn-switch" onclick="logOut()">Switch User</button>
+      <button class="btn-switch" onclick="logOut()">Switch</button>
     </div>
   </div>
 
@@ -736,19 +755,84 @@ body {
       <div id="chatBox"></div>
       <div id="inputArea">
         <div class="input-row">
-          <textarea id="msgInput" placeholder="Message #general — /beautycontest to play a game..."
-            rows="1" onkeydown="handleKey(event)" oninput="onMsgInput()"></textarea>
+          <textarea id="msgInput" placeholder="Message #general..." rows="1"
+            onkeydown="handleKey(event)" oninput="onMsgInput()"></textarea>
           <button class="send-btn" onclick="sendMessage()">Send</button>
         </div>
         <div id="sendHint">
-          <code>Enter</code> send · <code>Shift+Enter</code> newline ·
-          <code>/beautycontest</code> start game · <code>/gamehelp</code> commands
+          <code>Enter</code> send · <code>Shift+Enter</code> newline · Click <b>🎮 Games</b> to play
         </div>
       </div>
     </div>
-    <div id="gameSidebar"><div id="gamePanel"></div></div>
+    <div id="gameSidebar" class="open"><div id="gamePanel"></div></div>
   </div>
 </div>
+
+<!-- GAME MENU MODAL -->
+<div class="modal-overlay" id="gameMenuModal">
+  <div class="modal-box">
+    <button class="modal-close" onclick="closeGameMenu()">✕</button>
+    <div class="modal-title">🎮 Games</div>
+    <div class="modal-sub">Choose a game to start a round in #general</div>
+    <div class="game-list">
+      <div class="game-card" onclick="launchGame('beautycontest')">
+        <div class="game-card-icon">🎯</div>
+        <div class="game-card-info">
+          <div class="game-card-name">Beauty Contest <span class="game-card-badge">ACTIVE</span></div>
+          <div class="game-card-desc">Pick 0–100. Closest to 80% of the average wins. Others lose a point. Survive longest!</div>
+        </div>
+      </div>
+      <div class="game-card" style="opacity:0.4;cursor:not-allowed;" title="Coming soon">
+        <div class="game-card-icon">🎲</div>
+        <div class="game-card-info">
+          <div class="game-card-name">Dice Battle <span class="game-card-badge" style="background:rgba(100,100,100,0.2);color:var(--muted)">SOON</span></div>
+          <div class="game-card-desc">Roll virtual dice. Highest roll wins the round.</div>
+        </div>
+      </div>
+      <div class="game-card" style="opacity:0.4;cursor:not-allowed;" title="Coming soon">
+        <div class="game-card-icon">🔢</div>
+        <div class="game-card-info">
+          <div class="game-card-name">Number Bluff <span class="game-card-badge" style="background:rgba(100,100,100,0.2);color:var(--muted)">SOON</span></div>
+          <div class="game-card-desc">Guess the hidden number. Fewest guesses wins.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- NUMBER PICKER MODAL -->
+<div class="modal-overlay" id="pickerModal">
+  <div class="modal-box">
+    <button class="modal-close" onclick="closePickerModal()">✕</button>
+    <div class="modal-title">🎯 Pick Your Number</div>
+    <div class="modal-sub">Closest to 80% of the average wins the round</div>
+    <div class="picker-display" id="pickerDisplay">50</div>
+    <div class="picker-labels"><span>0</span><span>25</span><span>50</span><span>75</span><span>100</span></div>
+    <input type="range" class="picker-slider" id="pickerSlider" min="0" max="100" value="50"
+      oninput="document.getElementById('pickerDisplay').textContent = this.value" />
+    <div class="picker-grid">
+      <button class="picker-preset" onclick="setPickerVal(0)">0</button>
+      <button class="picker-preset" onclick="setPickerVal(10)">10</button>
+      <button class="picker-preset" onclick="setPickerVal(20)">20</button>
+      <button class="picker-preset" onclick="setPickerVal(33)">33</button>
+      <button class="picker-preset" onclick="setPickerVal(40)">40</button>
+      <button class="picker-preset" onclick="setPickerVal(50)">50</button>
+      <button class="picker-preset" onclick="setPickerVal(60)">60</button>
+      <button class="picker-preset" onclick="setPickerVal(67)">67</button>
+      <button class="picker-preset" onclick="setPickerVal(80)">80</button>
+      <button class="picker-preset" onclick="setPickerVal(100)">100</button>
+    </div>
+    <button class="picker-confirm" onclick="confirmPick()">🔒 Lock In This Number</button>
+    <div class="picker-hint">You can only submit once per round!</div>
+  </div>
+</div>
+
+<script>
+  function setPickerVal(v) {
+    document.getElementById('pickerSlider').value = v;
+    document.getElementById('pickerDisplay').textContent = v;
+  }
+</script>
 
 </body>
 </html>
