@@ -9,7 +9,8 @@
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
   import {
-    getAuth, signInAnonymously, onAuthStateChanged, updateProfile
+    getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword,
+    signOut, onAuthStateChanged
   } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import {
     getFirestore, collection, addDoc, query, orderBy, onSnapshot,
@@ -66,14 +67,17 @@
     });
   }
 
+  // Derive a stable fake email + password from username so user never sees them
+  function toEmail(u) { return u.trim().toLowerCase().replace(/[^a-z0-9]/g, '_') + '@chatapp.local'; }
+  function toPass(u)  { return 'auto__' + u.trim().toLowerCase() + '__2024'; }
+
   async function loginAs(username) {
     setAuthStatus('Signing in as ' + username + '...', 'info');
     try {
-      await signInAnonymously(auth);
+      await signInWithEmailAndPassword(auth, toEmail(username), toPass(username));
       currentUsername = username;
-      saveUser(username);
     } catch (err) {
-      setAuthStatus('Error: ' + err.message, 'error');
+      setAuthStatus('Account not found on this device. Please re-create it.', 'error');
     }
   }
 
@@ -85,12 +89,24 @@
     if (/\s/.test(u)) { setAuthStatus('No spaces in username.', 'error'); return; }
     setAuthStatus('Creating...', 'info');
     try {
-      await signInAnonymously(auth);
+      await createUserWithEmailAndPassword(auth, toEmail(u), toPass(u));
       currentUsername = u;
       saveUser(u);
       input.value = '';
     } catch (err) {
-      setAuthStatus('Error: ' + err.message, 'error');
+      if (err.code === 'auth/email-already-in-use') {
+        // Username exists in Firebase — sign them in
+        try {
+          await signInWithEmailAndPassword(auth, toEmail(u), toPass(u));
+          currentUsername = u;
+          saveUser(u);
+          input.value = '';
+        } catch (e) {
+          setAuthStatus('Username taken by someone else.', 'error');
+        }
+      } else {
+        setAuthStatus('Error: ' + err.message, 'error');
+      }
     }
   };
 
@@ -101,6 +117,7 @@
   onAuthStateChanged(auth, (user) => {
     if (user && currentUsername) {
       currentUser = user;
+      saveUser(currentUsername);
       showApp();
       subscribeToChat();
       subscribeToGame();
@@ -113,9 +130,7 @@
     }
   });
 
-  window.logOut = async () => {
-    import("https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js").then(({ signOut }) => signOut(auth));
-  };
+  window.logOut = async () => { await signOut(auth); };
 
   // ═══════════════════════════════════════════════════
   // CHAT
