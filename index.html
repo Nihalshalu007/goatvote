@@ -9,128 +9,101 @@
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
   import {
-    getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword,
-    signOut, onAuthStateChanged
-  } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-  import {
     getFirestore, collection, addDoc, query, orderBy, onSnapshot,
-    serverTimestamp, limit, doc, setDoc, getDoc, getDocs
+    serverTimestamp, limit, doc, setDoc, getDoc
   } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
   const firebaseConfig = {
     apiKey: "AIzaSyAaCGWhYCqcon5CmAPqw6X6eu_4ENihDmQ",
     authDomain: "loan-verification-d967d.firebaseapp.com",
-    databaseURL: "https://loan-verification-d967d-default-rtdb.asia-southeast1.firebasedatabase.app",
     projectId: "loan-verification-d967d",
     storageBucket: "loan-verification-d967d.firebasestorage.app",
     messagingSenderId: "841330453696",
-    appId: "1:841330453696:web:57055f0690c609788e9125",
-    measurementId: "G-LKY0C8L8WQ"
+    appId: "1:841330453696:web:57055f0690c609788e9125"
   };
 
   const app = initializeApp(firebaseConfig);
-  const auth = getAuth(app);
   const db = getFirestore(app);
 
-  let currentUser = null;
   let currentUsername = '';
   let unsubscribeChat = null;
   let unsubscribeGame = null;
 
   // ═══════════════════════════════════════════════════
-  // AUTH — Passwordless, username-only
+  // USER IDENTITY — localStorage only, zero Firebase Auth
   // ═══════════════════════════════════════════════════
 
-  // Load stored usernames from localStorage
   function getSavedUsers() {
     try { return JSON.parse(localStorage.getItem('chatapp_users') || '[]'); } catch { return []; }
   }
-  function saveUser(username) {
+  function saveUser(u) {
     const users = getSavedUsers();
-    if (!users.includes(username)) { users.push(username); localStorage.setItem('chatapp_users', JSON.stringify(users)); }
+    if (!users.includes(u)) { users.push(u); localStorage.setItem('chatapp_users', JSON.stringify(users)); }
+  }
+  function removeUser(u) {
+    localStorage.setItem('chatapp_users', JSON.stringify(getSavedUsers().filter(x => x !== u)));
   }
 
   function renderUserList() {
     const users = getSavedUsers();
     const list = document.getElementById('savedUserList');
     list.innerHTML = '';
-    if (users.length === 0) {
-      list.innerHTML = '<div class="no-users">No accounts yet — create one below</div>';
+    if (!users.length) {
+      list.innerHTML = '<div class="no-users">No users yet — create one below</div>';
       return;
     }
     users.forEach(u => {
+      const wrap = document.createElement('div');
+      wrap.className = 'user-chip-wrap';
+
       const btn = document.createElement('button');
       btn.className = 'user-chip';
-      btn.innerHTML = `<span class="chip-avatar">${u[0].toUpperCase()}</span><span>${u}</span>`;
+      btn.innerHTML = `<span class="chip-avatar">${u[0].toUpperCase()}</span><span class="chip-name">${u}</span>`;
       btn.onclick = () => loginAs(u);
-      list.appendChild(btn);
+
+      const del = document.createElement('button');
+      del.className = 'chip-del';
+      del.title = 'Remove from this device';
+      del.textContent = '×';
+      del.onclick = e => { e.stopPropagation(); removeUser(u); renderUserList(); };
+
+      wrap.append(btn, del);
+      list.appendChild(wrap);
     });
   }
 
-  // Derive a stable fake email + password from username so user never sees them
-  function toEmail(u) { return u.trim().toLowerCase().replace(/[^a-z0-9]/g, '_') + '@chatapp.local'; }
-  function toPass(u)  { return 'auto__' + u.trim().toLowerCase() + '__2024'; }
-
-  async function loginAs(username) {
-    setAuthStatus('Signing in as ' + username + '...', 'info');
-    try {
-      await signInWithEmailAndPassword(auth, toEmail(username), toPass(username));
-      currentUsername = username;
-    } catch (err) {
-      setAuthStatus('Account not found on this device. Please re-create it.', 'error');
-    }
+  function loginAs(username) {
+    currentUsername = username;
+    saveUser(username);
+    enterApp();
   }
 
-  window.createAccount = async () => {
+  window.createAccount = () => {
     const input = document.getElementById('newUsername');
     const u = input.value.trim();
     if (!u) { setAuthStatus('Enter a username.', 'error'); return; }
-    if (u.length < 2) { setAuthStatus('Username must be at least 2 characters.', 'error'); return; }
-    if (/\s/.test(u)) { setAuthStatus('No spaces in username.', 'error'); return; }
-    setAuthStatus('Creating...', 'info');
-    try {
-      await createUserWithEmailAndPassword(auth, toEmail(u), toPass(u));
-      currentUsername = u;
-      saveUser(u);
-      input.value = '';
-    } catch (err) {
-      if (err.code === 'auth/email-already-in-use') {
-        // Username exists in Firebase — sign them in
-        try {
-          await signInWithEmailAndPassword(auth, toEmail(u), toPass(u));
-          currentUsername = u;
-          saveUser(u);
-          input.value = '';
-        } catch (e) {
-          setAuthStatus('Username taken by someone else.', 'error');
-        }
-      } else {
-        setAuthStatus('Error: ' + err.message, 'error');
-      }
-    }
+    if (u.length < 2) { setAuthStatus('At least 2 characters.', 'error'); return; }
+    if (/[^a-zA-Z0-9_\-]/.test(u)) { setAuthStatus('Only letters, numbers, _ and - allowed.', 'error'); return; }
+    input.value = '';
+    loginAs(u);
   };
 
-  window.handleNewUsernameKey = (e) => {
-    if (e.key === 'Enter') createAccount();
+  window.handleNewUsernameKey = e => { if (e.key === 'Enter') createAccount(); };
+
+  function enterApp() {
+    showApp();
+    if (unsubscribeChat) unsubscribeChat();
+    if (unsubscribeGame) unsubscribeGame();
+    subscribeToChat();
+    subscribeToGame();
+  }
+
+  window.logOut = () => {
+    currentUsername = '';
+    if (unsubscribeChat) { unsubscribeChat(); unsubscribeChat = null; }
+    if (unsubscribeGame) { unsubscribeGame(); unsubscribeGame = null; }
+    showAuth();
   };
-
-  onAuthStateChanged(auth, (user) => {
-    if (user && currentUsername) {
-      currentUser = user;
-      saveUser(currentUsername);
-      showApp();
-      subscribeToChat();
-      subscribeToGame();
-    } else if (!user) {
-      currentUser = null;
-      currentUsername = '';
-      if (unsubscribeChat) unsubscribeChat();
-      if (unsubscribeGame) unsubscribeGame();
-      showAuth();
-    }
-  });
-
-  window.logOut = async () => { await signOut(auth); };
 
   // ═══════════════════════════════════════════════════
   // CHAT
@@ -139,275 +112,229 @@
   window.sendMessage = async () => {
     const input = document.getElementById('msgInput');
     const text = input.value.trim();
-    if (!text || !currentUser) return;
+    if (!text || !currentUsername) return;
     input.value = '';
     input.style.height = 'auto';
     closeMentionDropdown();
 
-    // Check for game commands
-    if (text.startsWith('/')) {
-      await handleGameCommand(text);
-      return;
-    }
+    if (text.startsWith('/')) { await handleGameCommand(text); return; }
 
     try {
       await addDoc(collection(db, 'messages'), {
-        text, username: currentUsername, uid: currentUser.uid, createdAt: serverTimestamp()
+        text, username: currentUsername, createdAt: serverTimestamp()
       });
-    } catch (err) { console.error(err); }
+    } catch (err) {
+      console.error(err);
+      showHintError('⚠️ Send failed — check Firestore rules: allow read, write: if true;');
+    }
   };
 
-  window.handleKey = (e) => {
+  window.handleKey = e => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
-    handleMentionTyping(e);
+    handleMentionTyping();
   };
-
-  async function postSystemMessage(text, type = 'system') {
-    await addDoc(collection(db, 'messages'), {
-      text, username: '__system__', uid: '__system__', type, createdAt: serverTimestamp()
-    });
-  }
-
-  function subscribeToChat() {
-    const q = query(collection(db, 'messages'), orderBy('createdAt', 'asc'), limit(200));
-    unsubscribeChat = onSnapshot(q, (snapshot) => {
-      const box = document.getElementById('chatBox');
-      const wasAtBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
-      box.innerHTML = '';
-
-      snapshot.forEach((docSnap) => {
-        const msg = docSnap.data();
-        const isSystem = msg.username === '__system__';
-        const isMe = msg.uid === currentUser?.uid;
-        const msgEl = document.createElement('div');
-
-        if (isSystem) {
-          msgEl.className = 'msg msg-system';
-          msgEl.innerHTML = `<div class="msg-system-bubble">${msg.text}</div>`;
-        } else {
-          msgEl.className = 'msg ' + (isMe ? 'msg-me' : 'msg-other');
-          const time = msg.createdAt?.toDate
-            ? msg.createdAt.toDate().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-            : '';
-          const formattedText = escapeHtml(msg.text).replace(/@(\w+)/g, (match, name) => {
-            const isMentioned = name.toLowerCase() === currentUsername.toLowerCase();
-            return `<span class="mention ${isMentioned ? 'mention-me' : ''}">${match}</span>`;
-          });
-          msgEl.innerHTML = `
-            <div class="msg-bubble">
-              ${!isMe ? `<div class="msg-author" onclick="mentionUser('${escapeHtml(msg.username)}')">@${escapeHtml(msg.username)}</div>` : ''}
-              <div class="msg-text">${formattedText}</div>
-              <div class="msg-time">${time}</div>
-            </div>`;
-        }
-        box.appendChild(msgEl);
-      });
-
-      if (wasAtBottom || snapshot.docChanges().some(c => c.doc.data().uid === currentUser?.uid)) {
-        box.scrollTop = box.scrollHeight;
-      }
-    });
-  }
-
-  function escapeHtml(str) {
-    return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-  }
-
-  // ── MENTION ──
-  window.mentionUser = (username) => {
-    const input = document.getElementById('msgInput');
-    const val = input.value;
-    const atIndex = val.lastIndexOf('@');
-    input.value = atIndex !== -1 ? val.substring(0, atIndex) + '@' + username + ' ' : val + '@' + username + ' ';
-    input.focus();
-    closeMentionDropdown();
-  };
-
-  let knownUsers = new Set();
-  function handleMentionTyping(e) {
-    const input = document.getElementById('msgInput');
-    const val = input.value;
-    const atIndex = val.lastIndexOf('@');
-    if (atIndex === -1) { closeMentionDropdown(); return; }
-    const partial = val.substring(atIndex + 1).toLowerCase();
-    document.querySelectorAll('.msg-author').forEach(el => knownUsers.add(el.textContent.replace('@','').trim()));
-    const matches = [...knownUsers].filter(u => u.toLowerCase().startsWith(partial) && u.toLowerCase() !== currentUsername.toLowerCase());
-    if (!matches.length) { closeMentionDropdown(); return; }
-    showMentionDropdown(matches);
-  }
-
-  function showMentionDropdown(users) {
-    let dd = document.getElementById('mentionDropdown');
-    if (!dd) { dd = document.createElement('div'); dd.id = 'mentionDropdown'; dd.className = 'mention-dropdown'; document.getElementById('inputArea').appendChild(dd); }
-    dd.innerHTML = users.map(u => `<div class="mention-option" onclick="mentionUser('${u}')">@${u}</div>`).join('');
-    dd.style.display = 'block';
-  }
-
-  function closeMentionDropdown() {
-    const dd = document.getElementById('mentionDropdown');
-    if (dd) dd.style.display = 'none';
-  }
 
   window.onMsgInput = () => {
     const input = document.getElementById('msgInput');
     input.style.height = 'auto';
     input.style.height = Math.min(input.scrollHeight, 120) + 'px';
-    document.querySelectorAll('.msg-author').forEach(el => knownUsers.add(el.textContent.replace('@','').trim()));
+    handleMentionTyping();
   };
 
-  // ═══════════════════════════════════════════════════
-  // BEAUTY CONTEST GAME — modular, separate from chat
-  // ═══════════════════════════════════════════════════
-
-  const GAME_DOC = 'beautyContest';
-
-  // Game states: idle | open | picking | done
-  async function getGameState() {
-    const snap = await getDoc(doc(db, 'gameState', GAME_DOC));
-    return snap.exists() ? snap.data() : null;
+  async function postSystem(html) {
+    try {
+      await addDoc(collection(db, 'messages'), {
+        text: html, username: '__system__', createdAt: serverTimestamp()
+      });
+    } catch (e) { console.error(e); }
   }
 
-  async function setGameState(data) {
-    await setDoc(doc(db, 'gameState', GAME_DOC), data);
+  function subscribeToChat() {
+    const q = query(collection(db, 'messages'), orderBy('createdAt', 'asc'), limit(200));
+    unsubscribeChat = onSnapshot(q, snap => {
+      const box = document.getElementById('chatBox');
+      const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+      box.innerHTML = '';
+
+      if (snap.empty) {
+        box.innerHTML = `<div class="chat-empty">
+          <strong>Welcome to #general</strong>
+          No messages yet — say hello!<br>
+          Type <code style="color:var(--accent2)">@username</code> to mention ·
+          <code style="color:var(--accent)">/beautycontest</code> to play
+        </div>`;
+        return;
+      }
+
+      snap.forEach(ds => {
+        const msg = ds.data();
+        const isSystem = msg.username === '__system__';
+        const isMe = msg.username === currentUsername;
+        const el = document.createElement('div');
+
+        if (isSystem) {
+          el.className = 'msg msg-system';
+          el.innerHTML = `<div class="msg-system-bubble">${msg.text}</div>`;
+        } else {
+          el.className = 'msg ' + (isMe ? 'msg-me' : 'msg-other');
+          const time = msg.createdAt?.toDate
+            ? msg.createdAt.toDate().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            : '';
+          const formatted = esc(msg.text).replace(/@([\w\-]+)/g, (m, n) =>
+            `<span class="mention${n.toLowerCase() === currentUsername.toLowerCase() ? ' mention-me' : ''}">${m}</span>`
+          );
+          el.innerHTML = `<div class="msg-bubble">
+            ${!isMe ? `<div class="msg-author" onclick="mentionUser('${escAttr(msg.username)}')">@${esc(msg.username)}</div>` : ''}
+            <div class="msg-text">${formatted}</div>
+            <div class="msg-time">${time}</div>
+          </div>`;
+        }
+        box.appendChild(el);
+      });
+
+      if (atBottom) box.scrollTop = box.scrollHeight;
+    }, err => {
+      console.error(err);
+      document.getElementById('chatBox').innerHTML =
+        `<div class="chat-empty"><strong style="color:var(--error)">Firestore error</strong>
+        Set rules to: <code style="color:var(--muted)">allow read, write: if true;</code></div>`;
+    });
   }
+
+  function esc(s) {
+    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  }
+  function escAttr(s) { return String(s).replace(/'/g,"\\'"); }
+
+  // ── MENTIONS ──
+  window.mentionUser = username => {
+    const input = document.getElementById('msgInput');
+    const v = input.value, i = v.lastIndexOf('@');
+    input.value = i !== -1 ? v.slice(0, i) + '@' + username + ' ' : v + '@' + username + ' ';
+    input.focus();
+    closeMentionDropdown();
+  };
+
+  let knownUsers = new Set();
+  function handleMentionTyping() {
+    const input = document.getElementById('msgInput');
+    const v = input.value, i = v.lastIndexOf('@');
+    if (i === -1) { closeMentionDropdown(); return; }
+    const partial = v.slice(i + 1).toLowerCase();
+    document.querySelectorAll('.msg-author').forEach(el => knownUsers.add(el.textContent.replace('@','').trim()));
+    const matches = [...knownUsers].filter(u => u.toLowerCase().startsWith(partial) && u.toLowerCase() !== currentUsername.toLowerCase());
+    matches.length ? showMentionDropdown(matches) : closeMentionDropdown();
+  }
+  function showMentionDropdown(users) {
+    let dd = document.getElementById('mentionDropdown');
+    if (!dd) { dd = document.createElement('div'); dd.id = 'mentionDropdown'; dd.className = 'mention-dropdown'; document.getElementById('inputArea').appendChild(dd); }
+    dd.innerHTML = users.map(u => `<div class="mention-option" onclick="mentionUser('${escAttr(u)}')">@${esc(u)}</div>`).join('');
+    dd.style.display = 'block';
+  }
+  function closeMentionDropdown() {
+    const dd = document.getElementById('mentionDropdown');
+    if (dd) dd.style.display = 'none';
+  }
+
+  // ═══════════════════════════════════════════════════
+  // BEAUTY CONTEST GAME — fully separate from chat logic
+  // ═══════════════════════════════════════════════════
+
+  const GAME_REF = () => doc(db, 'gameState', 'beautyContest');
+
+  async function getGame() {
+    const snap = await getDoc(GAME_REF());
+    return snap.exists() ? snap.data() : { status: 'idle' };
+  }
+  async function setGame(data) { await setDoc(GAME_REF(), data); }
 
   async function handleGameCommand(text) {
     const cmd = text.trim().toLowerCase();
-
-    if (cmd === '/beautycontest') {
-      await startBeautyContest();
-    } else if (cmd === '/join') {
-      await joinBeautyContest();
-    } else if (cmd.startsWith('/pick ')) {
-      const val = cmd.slice(6).trim();
-      await pickNumber(val);
-    } else if (cmd === '/gamehelp') {
-      await postSystemMessage(
-        `🎮 <b>Beauty Contest Commands</b><br>` +
-        `<code>/beautycontest</code> — Start a new game<br>` +
-        `<code>/join</code> — Join the current game<br>` +
-        `<code>/pick &lt;0-100&gt;</code> — Submit your number<br>` +
-        `<code>/gamehelp</code> — Show this help`
-      );
-    } else {
-      await postSystemMessage(`❓ Unknown command: <code>${escapeHtml(text)}</code> — try <code>/gamehelp</code>`);
-    }
+    if (cmd === '/beautycontest')       await bcStart();
+    else if (cmd === '/join')           await bcJoin();
+    else if (cmd.startsWith('/pick '))  await bcPick(cmd.slice(6).trim());
+    else if (cmd === '/gamehelp')       await postSystem(
+      `🎮 <b>Beauty Contest Commands</b><br>` +
+      `<code>/beautycontest</code> — Start a new round<br>` +
+      `<code>/join</code> — Join the open game<br>` +
+      `<code>/pick &lt;0–100&gt;</code> — Submit your number (decimals OK)<br>` +
+      `<code>/gamehelp</code> — Show this help`
+    );
+    else await postSystem(`❓ Unknown command: <code>${esc(text)}</code> · try <code>/gamehelp</code>`);
   }
 
-  async function startBeautyContest() {
-    const state = await getGameState();
-    if (state && state.status === 'open') {
-      await postSystemMessage(`⚠️ A game is already open! Use <code>/join</code> to participate.`);
-      return;
-    }
-    if (state && state.status === 'picking') {
-      await postSystemMessage(`⚠️ A game is in progress — players are picking numbers.`);
-      return;
-    }
-
-    await setGameState({
-      status: 'open',
-      host: currentUsername,
-      players: [currentUsername],
-      picks: {},
-      startedAt: Date.now()
-    });
-
-    await postSystemMessage(
-      `🎯 <b>Beauty Contest</b> started by <b>@${escapeHtml(currentUsername)}</b>!<br>` +
-      `Players: type <code>/join</code> to join. When ready, each player uses <code>/pick &lt;number&gt;</code> (0–100).<br>` +
+  async function bcStart() {
+    const g = await getGame();
+    if (g.status === 'open')    { await postSystem(`⚠️ Game already open — use <code>/join</code> to enter.`); return; }
+    if (g.status === 'picking') { await postSystem(`⚠️ Game in progress — numbers being submitted.`); return; }
+    await setGame({ status: 'open', host: currentUsername, players: [currentUsername], picks: {}, startedAt: Date.now() });
+    await postSystem(
+      `🎯 <b>Beauty Contest</b> started by <b>@${esc(currentUsername)}</b>!<br>` +
+      `Others type <code>/join</code> to enter, then everyone submits with <code>/pick &lt;number&gt;</code> (0–100).<br>` +
       `📐 <em>Closest to 80% of the average wins.</em>`
     );
-    updateGamePanel();
   }
 
-  async function joinBeautyContest() {
-    const state = await getGameState();
-    if (!state || state.status === 'idle' || state.status === 'done') {
-      await postSystemMessage(`ℹ️ No game is open. Start one with <code>/beautycontest</code>.`);
-      return;
+  async function bcJoin() {
+    const g = await getGame();
+    if (!g || g.status === 'idle' || g.status === 'done') {
+      await postSystem(`ℹ️ No game open. Start one with <code>/beautycontest</code>.`); return;
     }
-    if (state.status === 'picking') {
-      if (state.players.includes(currentUsername)) {
-        const hasPicked = state.picks && state.picks[currentUsername] !== undefined;
-        if (!hasPicked) {
-          await postSystemMessage(`🎮 @${escapeHtml(currentUsername)}, you're already in — use <code>/pick &lt;number&gt;</code> to submit!`);
-        } else {
-          await postSystemMessage(`✅ @${escapeHtml(currentUsername)}, you've already submitted your number.`);
-        }
-        return;
+    if (g.status === 'picking') {
+      if (g.players.includes(currentUsername)) {
+        const picked = g.picks?.[currentUsername] !== undefined;
+        await postSystem(picked
+          ? `✅ @${esc(currentUsername)}, you already submitted your number.`
+          : `🎮 You're in — use <code>/pick &lt;number&gt;</code> to submit!`);
+      } else {
+        await postSystem(`⚠️ Submission phase started — can't join now.`);
       }
-      await postSystemMessage(`⚠️ Picking phase has started — can't join now.`);
       return;
     }
-    if (state.players.includes(currentUsername)) {
-      await postSystemMessage(`👋 @${escapeHtml(currentUsername)}, you're already in the game!`);
-      return;
-    }
-
-    const updatedPlayers = [...state.players, currentUsername];
-    await setGameState({ ...state, players: updatedPlayers });
-    await postSystemMessage(`✅ <b>@${escapeHtml(currentUsername)}</b> joined the Beauty Contest! (${updatedPlayers.length} players: ${updatedPlayers.map(p => '@' + p).join(', ')})`);
-    updateGamePanel();
+    if (g.players.includes(currentUsername)) { await postSystem(`👋 @${esc(currentUsername)}, you're already in!`); return; }
+    const players = [...g.players, currentUsername];
+    await setGame({ ...g, players });
+    await postSystem(`✅ <b>@${esc(currentUsername)}</b> joined! Players (${players.length}): ${players.map(p => '@' + p).join(', ')}`);
   }
 
-  async function pickNumber(valStr) {
-    const state = await getGameState();
-
-    if (!state || state.status === 'idle' || state.status === 'done') {
-      await postSystemMessage(`ℹ️ No game is active. Start one with <code>/beautycontest</code>.`);
-      return;
+  async function bcPick(valStr) {
+    const g = await getGame();
+    if (!g || g.status === 'idle' || g.status === 'done') {
+      await postSystem(`ℹ️ No active game. Start one with <code>/beautycontest</code>.`); return;
     }
-
-    if (!state.players.includes(currentUsername)) {
-      await postSystemMessage(`⚠️ You haven't joined! Use <code>/join</code> first.`);
-      return;
+    if (!g.players.includes(currentUsername)) {
+      await postSystem(`⚠️ You haven't joined! Type <code>/join</code> first.`); return;
     }
-
-    if (state.picks && state.picks[currentUsername] !== undefined) {
-      await postSystemMessage(`⚠️ @${escapeHtml(currentUsername)}, you've already submitted <b>${state.picks[currentUsername]}</b>.`);
-      return;
+    if (g.picks?.[currentUsername] !== undefined) {
+      await postSystem(`⚠️ Already submitted <b>${g.picks[currentUsername]}</b>.`); return;
     }
-
     const num = parseFloat(valStr);
     if (isNaN(num) || num < 0 || num > 100) {
-      await postSystemMessage(`❌ Invalid number. Use a value between <b>0</b> and <b>100</b>. Example: <code>/pick 42</code>`);
-      return;
+      await postSystem(`❌ Number must be between <b>0</b> and <b>100</b>. Example: <code>/pick 42.5</code>`); return;
     }
 
-    // Transition to 'picking' if first pick
-    const newPicks = { ...(state.picks || {}), [currentUsername]: num };
-    const newStatus = state.status === 'open' ? 'picking' : state.status;
-    await setGameState({ ...state, status: newStatus, picks: newPicks });
+    const picks = { ...g.picks, [currentUsername]: num };
+    await setGame({ ...g, status: 'picking', picks });
 
-    const pickCount = Object.keys(newPicks).length;
-    const totalPlayers = state.players.length;
+    const submitted = Object.keys(picks).length;
+    const total = g.players.length;
+    await postSystem(`🔒 <b>@${esc(currentUsername)}</b> locked in a number. (${submitted}/${total} submitted)`);
 
-    await postSystemMessage(`🔒 <b>@${escapeHtml(currentUsername)}</b> has locked in a number. (${pickCount}/${totalPlayers} submitted)`);
-
-    if (pickCount === totalPlayers && totalPlayers >= 2) {
-      await resolveBeautyContest({ ...state, picks: newPicks });
-    } else if (pickCount === totalPlayers && totalPlayers < 2) {
-      await postSystemMessage(`⚠️ Need at least 2 players. Waiting for more to join with <code>/join</code>.`);
-    }
-
-    updateGamePanel();
+    if (submitted === total && total >= 2) await bcResolve({ ...g, picks });
+    else if (submitted === total) await postSystem(`⚠️ Need at least 2 players. Waiting for more to <code>/join</code>.`);
   }
 
-  async function resolveBeautyContest(state) {
-    const players = state.players;
-    const picks = state.picks;
+  async function bcResolve(g) {
+    const { players, picks } = g;
+    const nums = players.map(p => picks[p]);
+    const avg = nums.reduce((a, b) => a + b, 0) / players.length;
+    const target = avg * 0.8;
 
-    const numbers = players.map(p => picks[p]);
-    const sum = numbers.reduce((a, b) => a + b, 0);
-    const average = sum / players.length;
-    const target = average * 0.8;
+    let winner = null, specialRule = false;
 
     // Special rule: 2 players, one picks 0, other picks 100 → 100 wins
-    let winner;
-    let specialRule = false;
     if (players.length === 2) {
-      const sorted = [...numbers].sort((a, b) => a - b);
+      const sorted = [...nums].sort((a, b) => a - b);
       if (sorted[0] === 0 && sorted[1] === 100) {
         winner = players.find(p => picks[p] === 100);
         specialRule = true;
@@ -415,92 +342,76 @@
     }
 
     if (!winner) {
-      let minDiff = Infinity;
-      players.forEach(p => {
-        const diff = Math.abs(picks[p] - target);
-        if (diff < minDiff) { minDiff = diff; winner = p; }
-      });
+      let best = Infinity;
+      players.forEach(p => { const d = Math.abs(picks[p] - target); if (d < best) { best = d; winner = p; } });
     }
 
-    // Build results message
     const rows = players.map(p =>
-      `<div class="result-row ${p === winner ? 'result-winner' : ''}">` +
-      `<span class="result-name">@${escapeHtml(p)}</span>` +
+      `<div class="result-row${p === winner ? ' result-winner' : ''}">` +
+      `<span class="result-name">@${esc(p)}</span>` +
       `<span class="result-num">${picks[p]}</span>` +
-      `${p === winner ? '<span class="result-crown">👑</span>' : ''}` +
+      `<span class="result-crown">${p === winner ? '👑' : ''}</span>` +
       `</div>`
     ).join('');
 
-    const resultMsg =
+    await setGame({ status: 'idle', host: '', players: [], picks: {} });
+    await postSystem(
       `<div class="game-results">` +
       `<div class="results-title">🎯 Beauty Contest — Results</div>` +
       `<div class="results-grid">${rows}</div>` +
       `<div class="results-stats">` +
-      `<div>Average: <b>${average.toFixed(2)}</b></div>` +
-      `<div>Target (×0.8): <b>${target.toFixed(2)}</b></div>` +
-      (specialRule ? `<div class="special-rule">⚡ Special rule applied: 0 vs 100 → 100 wins!</div>` : '') +
+      `<div>Average: <b>${avg.toFixed(2)}</b></div>` +
+      `<div>Target (× 0.8): <b>${target.toFixed(2)}</b></div>` +
+      (specialRule ? `<div class="special-rule">⚡ Special rule: 0 vs 100 → 100 wins!</div>` : '') +
       `</div>` +
-      `<div class="results-winner">🏆 Winner: <b>@${escapeHtml(winner)}</b></div>` +
-      `</div>`;
-
-    await setGameState({ status: 'done', host: '', players: [], picks: {} });
-    await postSystemMessage(resultMsg, 'game-result');
-    updateGamePanel();
+      `<div class="results-winner">🏆 Winner: <b>@${esc(winner)}</b></div>` +
+      `</div>`
+    );
   }
 
-  // Live game panel listener
+  // ── GAME PANEL (live sidebar) ──
   function subscribeToGame() {
-    unsubscribeGame = onSnapshot(doc(db, 'gameState', GAME_DOC), (snap) => {
-      if (snap.exists()) renderGamePanel(snap.data());
-      else renderGamePanel(null);
+    unsubscribeGame = onSnapshot(GAME_REF(), snap => {
+      renderGamePanel(snap.exists() ? snap.data() : null);
     });
   }
 
-  function updateGamePanel() {
-    getGameState().then(renderGamePanel);
-  }
-
-  function renderGamePanel(state) {
+  function renderGamePanel(g) {
     const panel = document.getElementById('gamePanel');
     const badge = document.getElementById('gameBadge');
-    if (!state || state.status === 'idle' || state.status === 'done') {
-      panel.innerHTML = `
-        <div class="gp-idle">
-          <div class="gp-title">🎯 Beauty Contest</div>
-          <div class="gp-hint">Type <code>/beautycontest</code> to start a round</div>
-        </div>`;
+
+    if (!g || g.status === 'idle' || g.status === 'done') {
+      panel.innerHTML = `<div class="gp-title">🎯 Beauty Contest</div>
+        <div class="gp-hint">Type <code>/beautycontest</code> to start a round.<br><br>
+        Others join with <code>/join</code>, then everyone picks with <code>/pick 0–100</code>.</div>`;
       badge.style.display = 'none';
       return;
     }
 
     badge.style.display = 'flex';
-    const inGame = state.players.includes(currentUsername);
-    const hasPicked = state.picks && state.picks[currentUsername] !== undefined;
-    const pickCount = state.picks ? Object.keys(state.picks).length : 0;
+    const inGame = g.players?.includes(currentUsername);
+    const hasPicked = g.picks?.[currentUsername] !== undefined;
+    const pickCount = Object.keys(g.picks || {}).length;
 
-    panel.innerHTML = `
-      <div class="gp-active">
-        <div class="gp-header">
-          <span class="gp-title">🎯 Beauty Contest</span>
-          <span class="gp-status ${state.status}">${state.status === 'open' ? 'OPEN' : 'PICKING'}</span>
-        </div>
-        <div class="gp-players">
-          ${state.players.map(p => {
-            const picked = state.picks && state.picks[p] !== undefined;
-            return `<div class="gp-player ${picked ? 'picked' : ''}">
-              <span class="gp-dot ${picked ? 'done' : 'wait'}"></span>
-              @${escapeHtml(p)} ${picked ? '✓' : ''}
-            </div>`;
-          }).join('')}
-        </div>
-        <div class="gp-progress">${pickCount}/${state.players.length} submitted</div>
-        ${!inGame && state.status === 'open' ? `<div class="gp-action">Join with <code>/join</code></div>` : ''}
-        ${inGame && !hasPicked ? `<div class="gp-action">Submit with <code>/pick &lt;0-100&gt;</code></div>` : ''}
-        ${hasPicked ? `<div class="gp-action picked-done">✅ Number locked in!</div>` : ''}
-      </div>`;
+    panel.innerHTML = `<div class="gp-header">
+        <span class="gp-title">🎯 Beauty Contest</span>
+        <span class="gp-status ${g.status}">${g.status === 'open' ? 'OPEN' : 'PICKING'}</span>
+      </div>
+      <div class="gp-players">
+        ${(g.players || []).map(p => {
+          const done = g.picks?.[p] !== undefined;
+          return `<div class="gp-player${done ? ' picked' : ''}">
+            <span class="gp-dot ${done ? 'done' : 'wait'}"></span>@${esc(p)}${done ? ' ✓' : ''}
+          </div>`;
+        }).join('')}
+      </div>
+      <div class="gp-progress">${pickCount} / ${g.players.length} submitted</div>
+      ${!inGame && g.status === 'open' ? `<div class="gp-action">→ <code>/join</code> to enter</div>` : ''}
+      ${inGame && !hasPicked ? `<div class="gp-action">→ <code>/pick &lt;0–100&gt;</code></div>` : ''}
+      ${hasPicked ? `<div class="gp-action picked-done">✅ Locked in!</div>` : ''}`;
   }
 
-  // ── UI ──
+  // ── UI helpers ──
   function showApp() {
     document.getElementById('authSection').style.display = 'none';
     document.getElementById('appSection').style.display = 'flex';
@@ -517,13 +428,17 @@
     el.textContent = msg;
     el.className = 'auth-status ' + type;
   }
+  function showHintError(msg) {
+    const el = document.getElementById('sendHint');
+    const orig = el.innerHTML;
+    el.textContent = msg;
+    el.style.color = 'var(--error)';
+    setTimeout(() => { el.innerHTML = orig; el.style.color = ''; }, 5000);
+  }
 
-  window.toggleGamePanel = () => {
-    const panel = document.getElementById('gameSidebar');
-    panel.classList.toggle('open');
-  };
+  window.toggleGamePanel = () => document.getElementById('gameSidebar').classList.toggle('open');
 
-  // Init
+  // Boot — just render the login screen
   renderUserList();
 </script>
 
@@ -544,50 +459,45 @@
   --success: #50fa7b;
   --me-bubble: #2a2a40;
   --other-bubble: #1e1e28;
-  --game-gold: #ffd700;
-  --game-green: #50fa7b;
+  --gold: #ffd700;
 }
-
 html, body { height: 100%; }
 body {
   font-family: 'IBM Plex Mono', monospace;
-  background: var(--bg);
-  color: var(--text);
-  display: flex; flex-direction: column;
-  height: 100vh; overflow: hidden;
+  background: var(--bg); color: var(--text);
+  display: flex; flex-direction: column; height: 100vh; overflow: hidden;
 }
 
-/* ── AUTH ── */
+/* AUTH */
 #authSection {
   display: flex; align-items: center; justify-content: center;
   height: 100vh; padding: 1rem;
 }
 .auth-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 2rem;
-  width: 100%; max-width: 420px;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 10px; padding: 2rem; width: 100%; max-width: 420px;
 }
 .auth-logo { font-family: 'Syne', sans-serif; font-size: 1.6rem; font-weight: 800; margin-bottom: 0.25rem; }
 .auth-logo span { color: var(--accent); }
 .auth-sub { color: var(--muted); font-size: 0.75rem; margin-bottom: 1.5rem; }
-
 .auth-section-label {
-  font-size: 0.65rem; letter-spacing: 0.12em; text-transform: uppercase;
-  color: var(--muted); margin-bottom: 0.6rem;
+  font-size: 0.62rem; letter-spacing: 0.12em; text-transform: uppercase;
+  color: var(--muted); margin-bottom: 0.55rem;
 }
-
-.saved-users { display: flex; flex-direction: column; gap: 0.4rem; margin-bottom: 1.25rem; }
-.no-users { font-size: 0.75rem; color: var(--muted); padding: 0.5rem 0; }
-
+.saved-users {
+  display: flex; flex-direction: column; gap: 0.35rem;
+  margin-bottom: 1.25rem; max-height: 230px; overflow-y: auto;
+}
+.saved-users::-webkit-scrollbar { width: 3px; }
+.saved-users::-webkit-scrollbar-thumb { background: var(--border); }
+.no-users { font-size: 0.75rem; color: var(--muted); padding: 0.3rem 0; }
+.user-chip-wrap { display: flex; align-items: center; gap: 0.4rem; }
 .user-chip {
-  display: flex; align-items: center; gap: 0.65rem;
+  flex: 1; display: flex; align-items: center; gap: 0.65rem;
   background: var(--surface2); border: 1px solid var(--border);
   color: var(--text); font-family: 'IBM Plex Mono', monospace;
-  font-size: 0.82rem; padding: 0.55rem 0.8rem;
-  border-radius: 7px; cursor: pointer; text-align: left;
-  transition: border-color 0.15s, background 0.15s;
+  font-size: 0.82rem; padding: 0.5rem 0.75rem; border-radius: 7px;
+  cursor: pointer; text-align: left; transition: 0.15s;
 }
 .user-chip:hover { border-color: var(--accent); background: #252530; }
 .chip-avatar {
@@ -596,18 +506,20 @@ body {
   display: flex; align-items: center; justify-content: center;
   font-weight: 700; font-size: 0.7rem; flex-shrink: 0;
 }
-
-.auth-divider {
-  border: none; border-top: 1px solid var(--border);
-  margin: 1rem 0;
+.chip-del {
+  background: transparent; border: 1px solid #3a1818; color: var(--muted);
+  font-size: 1rem; width: 28px; height: 28px; border-radius: 5px;
+  cursor: pointer; display: flex; align-items: center; justify-content: center;
+  transition: 0.15s; flex-shrink: 0;
 }
-
-.create-row { display: flex; gap: 0.5rem; align-items: center; }
+.chip-del:hover { background: #3a1818; color: var(--error); }
+.auth-divider { border: none; border-top: 1px solid var(--border); margin: 1rem 0; }
+.create-row { display: flex; gap: 0.5rem; }
 .create-row input {
   flex: 1; background: var(--bg); border: 1px solid var(--border);
   color: var(--text); font-family: 'IBM Plex Mono', monospace;
-  font-size: 0.85rem; padding: 0.65rem 0.8rem;
-  border-radius: 5px; outline: none; transition: border-color 0.2s;
+  font-size: 0.85rem; padding: 0.65rem 0.8rem; border-radius: 5px;
+  outline: none; transition: border-color 0.2s;
 }
 .create-row input:focus { border-color: var(--accent2); }
 .btn-primary {
@@ -621,17 +533,14 @@ body {
   border-radius: 4px; background: #1a1a22; border-left: 3px solid var(--muted); min-height: 1.8rem;
 }
 .auth-status.error { border-left-color: var(--error); color: var(--error); }
-.auth-status.success { border-left-color: var(--success); color: var(--success); }
-.auth-status.info { border-left-color: var(--accent2); color: var(--accent2); }
+.auth-status.info  { border-left-color: var(--accent2); color: var(--accent2); }
 
-/* ── APP LAYOUT ── */
+/* APP */
 #appSection { display: none; flex-direction: column; height: 100vh; }
-
 .topbar {
   display: flex; align-items: center; justify-content: space-between;
-  padding: 0.75rem 1.25rem;
-  background: var(--surface); border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
+  padding: 0.75rem 1.25rem; background: var(--surface);
+  border-bottom: 1px solid var(--border); flex-shrink: 0;
 }
 .topbar-left { display: flex; align-items: center; gap: 0.75rem; }
 .topbar-logo { font-family: 'Syne', sans-serif; font-weight: 800; font-size: 1.1rem; }
@@ -643,231 +552,172 @@ body {
 }
 .topbar-right { display: flex; align-items: center; gap: 0.75rem; font-size: 0.78rem; }
 .current-user { color: var(--accent2); }
-.btn-logout {
-  background: transparent; border: 1px solid #3a1818; color: var(--error);
-  font-family: 'IBM Plex Mono', monospace; font-size: 0.72rem;
-  padding: 0.3rem 0.6rem; border-radius: 3px; cursor: pointer;
-}
-.btn-logout:hover { background: #3a1818; }
-
 .btn-game {
-  position: relative;
-  background: var(--surface2); border: 1px solid var(--border);
+  position: relative; background: var(--surface2); border: 1px solid var(--border);
   color: var(--text); font-family: 'IBM Plex Mono', monospace;
-  font-size: 0.72rem; padding: 0.3rem 0.65rem;
-  border-radius: 3px; cursor: pointer; transition: 0.15s;
+  font-size: 0.72rem; padding: 0.3rem 0.65rem; border-radius: 3px; cursor: pointer; transition: 0.15s;
 }
 .btn-game:hover { border-color: var(--accent); color: var(--accent); }
 #gameBadge {
-  display: none; position: absolute; top: -5px; right: -5px;
-  width: 10px; height: 10px; border-radius: 50%;
+  display: none; position: absolute; top: -4px; right: -4px;
+  width: 9px; height: 9px; border-radius: 50%;
   background: var(--accent); border: 2px solid var(--bg);
-  animation: pulse-badge 1.5s infinite;
+  animation: pulse 1.5s infinite;
 }
-@keyframes pulse-badge {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.6; transform: scale(1.2); }
+@keyframes pulse { 0%,100%{transform:scale(1);opacity:1} 50%{transform:scale(1.3);opacity:.6} }
+.btn-switch {
+  background: transparent; border: 1px solid var(--border); color: var(--muted);
+  font-family: 'IBM Plex Mono', monospace; font-size: 0.72rem;
+  padding: 0.3rem 0.6rem; border-radius: 3px; cursor: pointer; transition: 0.15s;
 }
+.btn-switch:hover { border-color: var(--accent2); color: var(--accent2); }
 
-/* ── MAIN AREA ── */
+/* MAIN */
 .main-area { display: flex; flex: 1; overflow: hidden; }
+.chat-column { display: flex; flex-direction: column; flex: 1; overflow: hidden; }
 
 #chatBox {
-  flex: 1; overflow-y: auto;
-  padding: 1rem 1rem 0.5rem;
-  display: flex; flex-direction: column; gap: 0.4rem;
-  scroll-behavior: smooth;
+  flex: 1; overflow-y: auto; padding: 1rem 1rem 0.5rem;
+  display: flex; flex-direction: column; gap: 0.4rem; scroll-behavior: smooth;
 }
 #chatBox::-webkit-scrollbar { width: 4px; }
-#chatBox::-webkit-scrollbar-track { background: transparent; }
 #chatBox::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
 
-/* ── MESSAGES ── */
+/* MESSAGES */
 .msg { display: flex; }
 .msg-me { justify-content: flex-end; }
 .msg-other { justify-content: flex-start; }
 .msg-system { justify-content: center; }
-
 .msg-bubble {
-  max-width: 70%; padding: 0.55rem 0.8rem;
-  border-radius: 10px; font-size: 0.85rem;
-  line-height: 1.5; word-break: break-word;
+  max-width: 70%; padding: 0.55rem 0.8rem; border-radius: 10px;
+  font-size: 0.85rem; line-height: 1.5; word-break: break-word;
 }
-.msg-me .msg-bubble {
-  background: var(--me-bubble); border: 1px solid #3a3a55;
-  border-bottom-right-radius: 3px;
-}
-.msg-other .msg-bubble {
-  background: var(--other-bubble); border: 1px solid var(--border);
-  border-bottom-left-radius: 3px;
-}
+.msg-me .msg-bubble { background: var(--me-bubble); border: 1px solid #3a3a55; border-bottom-right-radius: 3px; }
+.msg-other .msg-bubble { background: var(--other-bubble); border: 1px solid var(--border); border-bottom-left-radius: 3px; }
 .msg-system-bubble {
-  background: linear-gradient(135deg, #1a1a2e, #16213e);
-  border: 1px solid #2e2e4e;
-  border-radius: 8px;
-  padding: 0.6rem 1rem;
-  font-size: 0.8rem;
-  color: #b0b0cc;
-  max-width: 85%;
-  line-height: 1.6;
+  background: linear-gradient(135deg,#1a1a2e,#16213e);
+  border: 1px solid #2e2e4e; border-radius: 8px;
+  padding: 0.65rem 1rem; font-size: 0.8rem; color: #b0b0cc;
+  max-width: 88%; line-height: 1.65;
 }
-.msg-system-bubble code {
-  background: #252538; padding: 0 3px; border-radius: 3px;
-  color: var(--accent2); font-size: 0.78rem;
-}
-.msg-author {
-  font-size: 0.68rem; color: var(--accent2); margin-bottom: 0.2rem;
-  cursor: pointer; display: inline-block;
-}
+.msg-system-bubble code { background: #252538; padding: 0 3px; border-radius: 3px; color: var(--accent2); font-size: 0.77rem; }
+.msg-system-bubble b { color: var(--text); }
+.msg-author { font-size: 0.68rem; color: var(--accent2); margin-bottom: 0.2rem; cursor: pointer; display: inline-block; }
 .msg-author:hover { text-decoration: underline; }
 .msg-time { font-size: 0.62rem; color: var(--muted); text-align: right; margin-top: 0.25rem; }
 .mention { background: var(--mention-bg); color: var(--accent2); border-radius: 3px; padding: 0 3px; font-weight: 600; }
 .mention-me { background: var(--mention-me-bg); color: var(--accent); }
 
-/* ── GAME RESULT MESSAGE ── */
-.game-results {
-  font-family: 'IBM Plex Mono', monospace;
-}
-.results-title {
-  font-family: 'Syne', sans-serif; font-weight: 800;
-  font-size: 0.9rem; color: var(--accent); margin-bottom: 0.6rem;
-}
-.results-grid { display: flex; flex-direction: column; gap: 0.25rem; margin-bottom: 0.6rem; }
+/* GAME RESULTS */
+.game-results { font-family: 'IBM Plex Mono', monospace; }
+.results-title { font-family: 'Syne',sans-serif; font-weight: 800; font-size: 0.92rem; color: var(--accent); margin-bottom: 0.65rem; }
+.results-grid { display: flex; flex-direction: column; gap: 0.25rem; margin-bottom: 0.65rem; }
 .result-row {
-  display: flex; align-items: center; gap: 0.5rem;
-  font-size: 0.8rem; padding: 0.25rem 0.4rem;
-  border-radius: 4px; background: rgba(255,255,255,0.03);
+  display: flex; align-items: center; gap: 0.5rem; font-size: 0.8rem;
+  padding: 0.3rem 0.5rem; border-radius: 4px; background: rgba(255,255,255,0.03);
 }
-.result-row.result-winner { background: rgba(255,215,0,0.1); border: 1px solid rgba(255,215,0,0.3); }
-.result-name { color: var(--accent2); flex: 1; }
-.result-winner .result-name { color: var(--game-gold); }
-.result-num { font-weight: 600; min-width: 40px; text-align: right; }
-.result-crown { margin-left: 0.25rem; }
+.result-row.result-winner { background: rgba(255,215,0,0.1); border: 1px solid rgba(255,215,0,0.25); }
+.result-name { flex: 1; color: var(--accent2); }
+.result-winner .result-name { color: var(--gold); }
+.result-num { font-weight: 700; min-width: 36px; text-align: right; }
+.result-crown { margin-left: 0.2rem; min-width: 1.2rem; }
 .results-stats {
-  font-size: 0.75rem; color: var(--muted);
-  display: flex; flex-direction: column; gap: 0.15rem;
+  font-size: 0.75rem; color: var(--muted); display: flex; flex-direction: column; gap: 0.15rem;
   border-top: 1px solid var(--border); padding-top: 0.5rem; margin-bottom: 0.5rem;
 }
 .results-stats b { color: var(--text); }
 .special-rule { color: #ff9f43; margin-top: 0.2rem; }
-.results-winner {
-  font-size: 0.85rem; color: var(--game-gold);
-  font-weight: 600;
-}
+.results-winner { font-size: 0.85rem; color: var(--gold); font-weight: 700; }
 
-/* ── GAME SIDEBAR ── */
+/* GAME SIDEBAR */
 #gameSidebar {
-  width: 0; overflow: hidden;
-  background: var(--surface);
-  border-left: 1px solid var(--border);
-  transition: width 0.25s ease;
-  flex-shrink: 0;
-  display: flex; flex-direction: column;
+  width: 0; overflow: hidden; background: var(--surface);
+  border-left: 1px solid var(--border); transition: width 0.25s ease;
+  flex-shrink: 0; display: flex; flex-direction: column;
 }
 #gameSidebar.open { width: 220px; }
-
-#gamePanel { padding: 1rem; flex: 1; overflow-y: auto; }
-.gp-idle { }
-.gp-title {
-  font-family: 'Syne', sans-serif; font-weight: 800;
-  font-size: 0.85rem; color: var(--accent); margin-bottom: 0.4rem;
-}
-.gp-hint { font-size: 0.7rem; color: var(--muted); line-height: 1.6; }
+#gamePanel { padding: 1rem; flex: 1; overflow-y: auto; font-size: 0.8rem; }
+.gp-title { font-family: 'Syne',sans-serif; font-weight: 800; font-size: 0.85rem; color: var(--accent); margin-bottom: 0.45rem; }
+.gp-hint { font-size: 0.7rem; color: var(--muted); line-height: 1.7; }
 .gp-hint code { color: var(--accent2); background: var(--surface2); padding: 0 2px; border-radius: 2px; }
-
 .gp-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.6rem; }
 .gp-status {
-  font-size: 0.6rem; letter-spacing: 0.1em; font-weight: 700;
+  font-size: 0.58rem; letter-spacing: 0.1em; font-weight: 700; text-transform: uppercase;
   padding: 0.15rem 0.4rem; border-radius: 3px;
 }
 .gp-status.open { background: rgba(80,250,123,0.15); color: var(--success); }
 .gp-status.picking { background: rgba(255,159,67,0.15); color: #ff9f43; }
-
-.gp-players { display: flex; flex-direction: column; gap: 0.3rem; margin-bottom: 0.6rem; }
-.gp-player { font-size: 0.75rem; display: flex; align-items: center; gap: 0.4rem; color: var(--muted); }
+.gp-players { display: flex; flex-direction: column; gap: 0.3rem; margin-bottom: 0.55rem; }
+.gp-player { font-size: 0.74rem; display: flex; align-items: center; gap: 0.4rem; color: var(--muted); }
 .gp-player.picked { color: var(--text); }
 .gp-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
 .gp-dot.wait { background: var(--border); }
 .gp-dot.done { background: var(--success); }
-
-.gp-progress { font-size: 0.68rem; color: var(--muted); margin-bottom: 0.5rem; }
-.gp-action { font-size: 0.7rem; color: var(--accent2); line-height: 1.5; }
+.gp-progress { font-size: 0.67rem; color: var(--muted); margin-bottom: 0.5rem; }
+.gp-action { font-size: 0.7rem; color: var(--accent2); line-height: 1.6; }
 .gp-action code { background: var(--surface2); padding: 0 2px; border-radius: 2px; }
 .gp-action.picked-done { color: var(--success); }
 
-/* ── CHAT+INPUT WRAPPER ── */
-.chat-column { display: flex; flex-direction: column; flex: 1; overflow: hidden; }
-
+/* INPUT */
 #inputArea {
   position: relative; padding: 0.75rem 1rem;
-  background: var(--surface); border-top: 1px solid var(--border);
-  flex-shrink: 0;
+  background: var(--surface); border-top: 1px solid var(--border); flex-shrink: 0;
 }
 .input-row { display: flex; gap: 0.6rem; align-items: flex-end; }
 #msgInput {
   flex: 1; background: var(--surface2); border: 1px solid var(--border);
-  color: var(--text); font-family: 'IBM Plex Mono', monospace;
-  font-size: 0.85rem; padding: 0.65rem 0.8rem;
-  border-radius: 6px; outline: none; resize: none;
-  min-height: 42px; max-height: 120px; line-height: 1.5;
-  transition: border-color 0.2s;
+  color: var(--text); font-family: 'IBM Plex Mono', monospace; font-size: 0.85rem;
+  padding: 0.65rem 0.8rem; border-radius: 6px; outline: none; resize: none;
+  min-height: 42px; max-height: 120px; line-height: 1.5; transition: border-color 0.2s;
 }
 #msgInput:focus { border-color: var(--accent2); }
 .send-btn {
   background: var(--accent); color: #000; font-family: 'IBM Plex Mono', monospace;
   font-weight: 700; font-size: 0.8rem; padding: 0.6rem 1rem;
-  border: none; border-radius: 6px; cursor: pointer; flex-shrink: 0;
-  transition: 0.15s; height: 42px;
+  border: none; border-radius: 6px; cursor: pointer; flex-shrink: 0; transition: 0.15s; height: 42px;
 }
 .send-btn:hover { background: #d4eb2f; }
-.input-hint { font-size: 0.63rem; color: var(--muted); margin-top: 0.4rem; }
-.input-hint code { color: var(--accent2); }
-
+#sendHint { font-size: 0.63rem; color: var(--muted); margin-top: 0.4rem; }
+#sendHint code { color: var(--accent2); }
 .mention-dropdown {
   position: absolute; bottom: 100%; left: 1rem; right: 5rem;
-  background: var(--surface); border: 1px solid var(--accent2);
-  border-radius: 6px; overflow: hidden; display: none;
-  z-index: 10; margin-bottom: 4px;
+  background: var(--surface); border: 1px solid var(--accent2); border-radius: 6px;
+  overflow: hidden; display: none; z-index: 10; margin-bottom: 4px;
   box-shadow: 0 -4px 20px rgba(0,0,0,0.4);
 }
-.mention-option {
-  padding: 0.55rem 0.8rem; font-size: 0.8rem;
-  color: var(--accent2); cursor: pointer; transition: background 0.1s;
-}
+.mention-option { padding: 0.55rem 0.8rem; font-size: 0.8rem; color: var(--accent2); cursor: pointer; transition: background 0.1s; }
 .mention-option:hover { background: var(--mention-bg); }
-
 .chat-empty {
   text-align: center; color: var(--muted); font-size: 0.78rem;
-  margin: auto; padding: 2rem; line-height: 2;
+  margin: auto; padding: 2rem; line-height: 2.2;
 }
-.chat-empty strong { color: var(--accent); display: block; font-family: 'Syne', sans-serif; font-size: 1rem; margin-bottom: 0.5rem; }
+.chat-empty strong { color: var(--accent); display: block; font-family: 'Syne',sans-serif; font-size: 1rem; margin-bottom: 0.5rem; }
 </style>
 </head>
 <body>
 
-<!-- AUTH SCREEN -->
+<!-- AUTH -->
 <div id="authSection" style="display:flex;">
   <div class="auth-card">
     <div class="auth-logo">chat<span>.</span>app</div>
-    <div class="auth-sub">Choose your identity to join the conversation</div>
+    <div class="auth-sub">Pick who you are to join the conversation</div>
 
     <div class="auth-section-label">Continue as</div>
-    <div class="saved-users" id="savedUserList">
-      <div class="no-users">No accounts yet — create one below</div>
-    </div>
+    <div class="saved-users" id="savedUserList"></div>
 
     <hr class="auth-divider">
 
     <div class="auth-section-label">New user</div>
     <div class="create-row">
-      <input type="text" id="newUsername" placeholder="Pick a username..." autocomplete="off" onkeydown="handleNewUsernameKey(event)" />
-      <button class="btn-primary" onclick="createAccount()">Create</button>
+      <input type="text" id="newUsername" placeholder="Choose a username..."
+        autocomplete="off" maxlength="24" onkeydown="handleNewUsernameKey(event)" />
+      <button class="btn-primary" onclick="createAccount()">Enter</button>
     </div>
     <div id="authStatus" class="auth-status"></div>
   </div>
 </div>
 
-<!-- APP SCREEN -->
+<!-- APP -->
 <div id="appSection">
   <div class="topbar">
     <div class="topbar-left">
@@ -875,40 +725,28 @@ body {
       <div class="channel-tag"># general</div>
     </div>
     <div class="topbar-right">
-      <button class="btn-game" onclick="toggleGamePanel()">
-        🎯 Game
-        <span id="gameBadge"></span>
-      </button>
+      <button class="btn-game" onclick="toggleGamePanel()">🎯 Game<span id="gameBadge"></span></button>
       <span class="current-user">@<span id="headerUsername"></span></span>
-      <button class="btn-logout" onclick="logOut()">Sign Out</button>
+      <button class="btn-switch" onclick="logOut()">Switch User</button>
     </div>
   </div>
 
   <div class="main-area">
     <div class="chat-column">
-      <div id="chatBox">
-        <div class="chat-empty">
-          <strong>Welcome to #general</strong>
-          No messages yet. Say hello!<br>
-          Type <code style="color:var(--accent2)">@username</code> to mention · <code style="color:var(--accent)">/beautycontest</code> to start a game
-        </div>
-      </div>
+      <div id="chatBox"></div>
       <div id="inputArea">
         <div class="input-row">
-          <textarea id="msgInput" placeholder="Message #general — /beautycontest to play a game..." rows="1"
-            onkeydown="handleKey(event)" oninput="onMsgInput()"></textarea>
+          <textarea id="msgInput" placeholder="Message #general — /beautycontest to play a game..."
+            rows="1" onkeydown="handleKey(event)" oninput="onMsgInput()"></textarea>
           <button class="send-btn" onclick="sendMessage()">Send</button>
         </div>
-        <div class="input-hint">
-          <code>Enter</code> send · <code>Shift+Enter</code> newline · 
-          <code>/beautycontest</code> start game · <code>/gamehelp</code> game commands
+        <div id="sendHint">
+          <code>Enter</code> send · <code>Shift+Enter</code> newline ·
+          <code>/beautycontest</code> start game · <code>/gamehelp</code> commands
         </div>
       </div>
     </div>
-
-    <div id="gameSidebar">
-      <div id="gamePanel"></div>
-    </div>
+    <div id="gameSidebar"><div id="gamePanel"></div></div>
   </div>
 </div>
 
