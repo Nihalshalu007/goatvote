@@ -305,6 +305,10 @@
     if (!g || (g.status !== 'open' && g.status !== 'picking')) return;
     if (!g.players.includes(currentUsername)) return;
     if (g.picks?.[currentUsername] !== undefined) return;
+    if (g.players.length < 2) {
+      await postSystem(`⚠️ Waiting for more players — need at least <b>2 players</b> before anyone can pick.`);
+      return;
+    }
     showPickerModal(g);
   };
 
@@ -326,10 +330,16 @@
     }
 
     const picks = { ...g.picks, [currentUsername]: num };
-    await setGame({ ...g, status: 'picking', picks });
-
     const submitted = Object.keys(picks).length;
     const total = g.players.length;
+
+    // Hard block: never allow picking when solo
+    if (total < 2) {
+      await postSystem(`⚠️ Can't pick yet — need at least <b>2 players</b> in the game.`);
+      return;
+    }
+
+    await setGame({ ...g, status: 'picking', picks });
     await postSystem(`🔒 <b>@${esc(currentUsername)}</b> locked in a number. (${submitted}/${total} submitted)`);
 
     if (submitted === total) {
@@ -488,7 +498,8 @@
         </div>
         <div class="gp-progress">${pickCount} / ${g.players.length} submitted</div>
         ${!inGame && g.status === 'open' ? `<button class="gp-join-btn" onclick="bcJoinClick()">🎯 Join Game</button>` : ''}
-        ${inGame && !hasPicked && g.status !== 'idle' ? `<button class="gp-pick-btn" onclick="openPickerIfInGame()">🎲 Pick Number</button>` : ''}
+        ${inGame && !hasPicked && g.status !== 'idle' && playerCount >= 2 ? `<button class="gp-pick-btn" onclick="openPickerIfInGame()">🎲 Pick Number</button>` : ''}
+        ${inGame && !hasPicked && playerCount < 2 ? `<div class="gp-action gp-waiting">⏳ Waiting for players to join…</div>` : ''}
         ${hasPicked ? `<div class="gp-action picked-done">✅ Locked in!</div>` : ''}
         ${isHost && g.status === 'open' ? `<button class="gp-cancel-btn" onclick="bcCancelGame()">✕ Cancel Game</button>` : ''}
       </div>
@@ -672,6 +683,7 @@ body { font-family: 'IBM Plex Mono', monospace; background: var(--bg); color: va
 .gp-progress { font-size: 0.67rem; color: var(--muted); margin-bottom: 0.5rem; }
 .gp-action { font-size: 0.7rem; line-height: 1.6; }
 .gp-action.picked-done { color: var(--success); }
+.gp-action.gp-waiting { color: var(--warn); font-size: 0.7rem; }
 .gp-launch-btn { width: 100%; background: var(--accent); color: #000; font-family: 'IBM Plex Mono', monospace; font-weight: 700; font-size: 0.75rem; padding: 0.5rem; border: none; border-radius: 5px; cursor: pointer; transition: 0.15s; margin-bottom: 0.4rem; }
 .gp-launch-btn:hover { background: #d4eb2f; }
 .gp-rules-btn { width: 100%; background: transparent; color: var(--muted); border: 1px solid var(--border); font-family: 'IBM Plex Mono', monospace; font-size: 0.72rem; padding: 0.4rem; border-radius: 5px; cursor: pointer; transition: 0.15s; }
