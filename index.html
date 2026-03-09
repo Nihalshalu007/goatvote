@@ -227,11 +227,22 @@
   }
   async function setScores(data) { await setDoc(SCORES_REF(), data); }
 
+  // ── FORCE RESET (any player can unstick a broken game) ──
+  window.bcForceReset = async () => {
+    const g = await getGame();
+    if (!g || g.status === 'idle') {
+      await postSystem(`ℹ️ No active game to reset.`);
+      return;
+    }
+    await setGame({ status: 'idle', host: '', players: [], picks: {} });
+    await postSystem(`🔄 <b>@${esc(currentUsername)}</b> force-reset the stuck game. Start a new one from <b>🎮 Games</b>!`);
+  };
+
   // ── START ──
   async function bcStart() {
     const g = await getGame();
     if (g.status === 'open')    { await postSystem(`⚠️ A Beauty Contest is already open — click <b>Join Game</b> in the sidebar! Need at least <b>2 players</b> to begin.`); return; }
-    if (g.status === 'picking') { await postSystem(`⚠️ A game is in progress — numbers are being submitted.`); return; }
+    if (g.status === 'picking') { await postSystem(`⚠️ A game is in progress — numbers are being submitted. If it's stuck, use <b>Force Reset</b> in the sidebar.`); return; }
 
     const scores = await getScores();
     const myScore = scores[currentUsername] ?? 0;
@@ -255,7 +266,7 @@
     const g = await getGame();
     if (!g || g.status === 'idle') { return; }
     if (g.host !== currentUsername) {
-      await postSystem(`⚠️ Only the host (@${esc(g.host)}) can cancel the game.`); return;
+      await postSystem(`⚠️ Only the host (@${esc(g.host)}) can cancel. Anyone can use <b>Force Reset</b> if the game is truly stuck.`); return;
     }
     await setGame({ status: 'idle', host: '', players: [], picks: {} });
     await postSystem(`🚫 <b>@${esc(currentUsername)}</b> cancelled the Beauty Contest.`);
@@ -329,25 +340,24 @@
       await postSystem(`⚠️ Already submitted <b>${g.picks[currentUsername]}</b>.`); return;
     }
 
+    // ── HARD BLOCK: never allow picking with fewer than 2 players ──
+    if (g.players.length < 2) {
+      await postSystem(`⚠️ Can't pick yet — need at least <b>2 players</b> in the game. Waiting for someone to join!`);
+      return;
+    }
+
     const picks = { ...g.picks, [currentUsername]: num };
     const submitted = Object.keys(picks).length;
     const total = g.players.length;
-
-    // Hard block: never allow picking when solo
-    if (total < 2) {
-      await postSystem(`⚠️ Can't pick yet — need at least <b>2 players</b> in the game.`);
-      return;
-    }
 
     await setGame({ ...g, status: 'picking', picks });
     await postSystem(`🔒 <b>@${esc(currentUsername)}</b> locked in a number. (${submitted}/${total} submitted)`);
 
     if (submitted === total) {
-      // ── MINIMUM 2 PLAYERS CHECK ──
+      // Final safety check before resolving
       if (total < 2) {
-        // Reset game so it doesn't get stuck
         await setGame({ status: 'idle', host: '', players: [], picks: {} });
-        await postSystem(`⚠️ Not enough players — <b>minimum 2 players required</b> to resolve a round. Game cancelled.`);
+        await postSystem(`⚠️ Not enough players — <b>minimum 2 required</b>. Game cancelled automatically.`);
         return;
       }
       await bcResolve({ ...g, picks });
@@ -480,6 +490,7 @@
     const isHost = g.host === currentUsername;
     const playerCount = g.players?.length ?? 0;
     const needsMore = playerCount < 2;
+    const isStuck = g.status === 'picking' && pickCount < playerCount && playerCount >= 1;
 
     panel.innerHTML = `
       <div class="gp-section">
@@ -487,7 +498,7 @@
           <span class="gp-title">🎯 Beauty Contest</span>
           <span class="gp-status ${g.status}">${g.status === 'open' ? 'OPEN' : 'PICKING'}</span>
         </div>
-        ${needsMore ? `<div class="gp-warn">⚠️ Need at least <b>2 players</b> to start</div>` : ''}
+        ${needsMore ? `<div class="gp-warn">⚠️ Need at least <b>2 players</b> to start picking</div>` : ''}
         <div class="gp-players">
           ${(g.players || []).map(p => {
             const done = g.picks?.[p] !== undefined;
@@ -499,9 +510,10 @@
         <div class="gp-progress">${pickCount} / ${g.players.length} submitted</div>
         ${!inGame && g.status === 'open' ? `<button class="gp-join-btn" onclick="bcJoinClick()">🎯 Join Game</button>` : ''}
         ${inGame && !hasPicked && g.status !== 'idle' && playerCount >= 2 ? `<button class="gp-pick-btn" onclick="openPickerIfInGame()">🎲 Pick Number</button>` : ''}
-        ${inGame && !hasPicked && playerCount < 2 ? `<div class="gp-action gp-waiting">⏳ Waiting for players to join…</div>` : ''}
-        ${hasPicked ? `<div class="gp-action picked-done">✅ Locked in!</div>` : ''}
+        ${inGame && !hasPicked && playerCount < 2 ? `<div class="gp-action gp-waiting">⏳ Waiting for more players to join…</div>` : ''}
+        ${hasPicked ? `<div class="gp-action picked-done">✅ Locked in! Waiting for others…</div>` : ''}
         ${isHost && g.status === 'open' ? `<button class="gp-cancel-btn" onclick="bcCancelGame()">✕ Cancel Game</button>` : ''}
+        <button class="gp-reset-btn" onclick="bcForceReset()" title="Use this if the game is stuck">⚠️ Force Reset</button>
       </div>
       <div class="gp-section" id="scoreboard-section">
         <div class="gp-sub-title">📊 Leaderboard</div>
@@ -694,6 +706,8 @@ body { font-family: 'IBM Plex Mono', monospace; background: var(--bg); color: va
 .gp-pick-btn:hover { filter: brightness(1.1); }
 .gp-cancel-btn { width: 100%; background: transparent; color: var(--error); border: 1px solid rgba(255,85,85,0.3); font-family: 'IBM Plex Mono', monospace; font-size: 0.7rem; padding: 0.38rem; border-radius: 5px; cursor: pointer; transition: 0.15s; margin-top: 0.25rem; }
 .gp-cancel-btn:hover { background: rgba(255,85,85,0.1); border-color: var(--error); }
+.gp-reset-btn { width: 100%; background: transparent; color: var(--warn); border: 1px solid rgba(255,159,67,0.3); font-family: 'IBM Plex Mono', monospace; font-size: 0.68rem; padding: 0.35rem; border-radius: 5px; cursor: pointer; transition: 0.15s; margin-top: 0.3rem; }
+.gp-reset-btn:hover { background: rgba(255,159,67,0.1); border-color: var(--warn); }
 
 /* ── SCOREBOARD ── */
 .sb-empty { font-size: 0.7rem; color: var(--muted); }
@@ -895,7 +909,7 @@ body { font-family: 'IBM Plex Mono', monospace; background: var(--bg); color: va
       <div class="rules-section-title">Special Rules</div>
       <div class="rules-item"><span class="ri-icon">⚡</span><span><b>2-player special:</b> If one picks 0 and the other picks 100, the player who picked <b>100 wins</b> automatically.</span></div>
       <div class="rules-item"><span class="ri-icon">🏅</span><span><b>Tournament:</b> Play keeps going until only one player remains above −10. Scores reset after each tournament.</span></div>
-      <div class="rules-item"><span class="ri-icon">✕</span><span><b>Cancel:</b> The host can cancel a waiting game from the sidebar if not enough players join.</span></div>
+      <div class="rules-item"><span class="ri-icon">✕</span><span><b>Cancel:</b> The host can cancel a waiting game from the sidebar. Anyone can use <b>⚠️ Force Reset</b> if a game gets stuck.</span></div>
     </div>
 
     <hr class="rules-divider">
