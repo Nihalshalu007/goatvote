@@ -195,6 +195,11 @@
 
   window.openGameMenu = () => { document.getElementById('gameMenuModal').classList.add('open'); };
   window.closeGameMenu = () => { document.getElementById('gameMenuModal').classList.remove('open'); };
+  window.openRulesModal = () => {
+    closeGameMenu();
+    document.getElementById('rulesModal').classList.add('open');
+  };
+  window.closeRulesModal = () => { document.getElementById('rulesModal').classList.remove('open'); };
   window.launchGame = async (gameId) => {
     closeGameMenu();
     if (gameId === 'beautycontest') await bcStart();
@@ -225,10 +230,9 @@
   // ── START ──
   async function bcStart() {
     const g = await getGame();
-    if (g.status === 'open')    { await postSystem(`⚠️ A Beauty Contest is already open — click <b>Join Game</b> in the sidebar!`); return; }
+    if (g.status === 'open')    { await postSystem(`⚠️ A Beauty Contest is already open — click <b>Join Game</b> in the sidebar! Need at least <b>2 players</b> to begin.`); return; }
     if (g.status === 'picking') { await postSystem(`⚠️ A game is in progress — numbers are being submitted.`); return; }
 
-    // Fetch current scores to check for eliminated players
     const scores = await getScores();
     const myScore = scores[currentUsername] ?? 0;
     if (myScore <= -10) { await postSystem(`💀 @${esc(currentUsername)}, you've been eliminated! You can't start a new game.`); return; }
@@ -240,10 +244,22 @@
       `<div class="ga-body">Started by <b>@${esc(currentUsername)}</b>. ` +
       `Everyone picks a number 0–100. Closest to <b>80% of the average</b> wins!<br>` +
       `<b>Points:</b> Winner gets 0 · Others get <span class="pts-neg">−1</span> · Same number: <span class="pts-neg">−2</span> · Eliminated at <span class="pts-neg">−10</span></div>` +
-      `<div class="ga-join-hint">Click <b>🎯 Join Game</b> in the sidebar to enter!</div>` +
+      `<div class="ga-need-players">⚠️ <b>Minimum 2 players required</b> to start the round.</div>` +
+      `<div class="ga-join-hint">Click <b>🎯 Join Game</b> in the sidebar to enter! · Host can <b>Cancel</b> if no one joins.</div>` +
       `</div>`
     );
   }
+
+  // ── CANCEL GAME (host only) ──
+  window.bcCancelGame = async () => {
+    const g = await getGame();
+    if (!g || g.status === 'idle') { return; }
+    if (g.host !== currentUsername) {
+      await postSystem(`⚠️ Only the host (@${esc(g.host)}) can cancel the game.`); return;
+    }
+    await setGame({ status: 'idle', host: '', players: [], picks: {} });
+    await postSystem(`🚫 <b>@${esc(currentUsername)}</b> cancelled the Beauty Contest.`);
+  };
 
   // ── JOIN (called from sidebar button) ──
   window.bcJoinClick = async () => {
@@ -274,7 +290,7 @@
 
   // ── PICKER MODAL ──
   function showPickerModal(g) {
-    if (g.picks?.[currentUsername] !== undefined) return; // already picked
+    if (g.picks?.[currentUsername] !== undefined) return;
     const modal = document.getElementById('pickerModal');
     const display = document.getElementById('pickerDisplay');
     const slider = document.getElementById('pickerSlider');
@@ -316,8 +332,16 @@
     const total = g.players.length;
     await postSystem(`🔒 <b>@${esc(currentUsername)}</b> locked in a number. (${submitted}/${total} submitted)`);
 
-    if (submitted === total && total >= 2) await bcResolve({ ...g, picks });
-    else if (submitted === total) await postSystem(`⚠️ Need at least 2 players to resolve.`);
+    if (submitted === total) {
+      // ── MINIMUM 2 PLAYERS CHECK ──
+      if (total < 2) {
+        // Reset game so it doesn't get stuck
+        await setGame({ status: 'idle', host: '', players: [], picks: {} });
+        await postSystem(`⚠️ Not enough players — <b>minimum 2 players required</b> to resolve a round. Game cancelled.`);
+        return;
+      }
+      await bcResolve({ ...g, picks });
+    }
   };
 
   // ── RESOLVE ──
@@ -329,7 +353,6 @@
 
     let winner = null, specialRule = false;
 
-    // Special rule: exactly 2 players, 0 vs 100 → 100 wins
     if (players.length === 2) {
       const sorted = [...nums].sort((a, b) => a - b);
       if (sorted[0] === 0 && sorted[1] === 100) {
@@ -342,33 +365,29 @@
       players.forEach(p => { const d = Math.abs(picks[p] - target); if (d < best) { best = d; winner = p; } });
     }
 
-    // Find duplicate numbers
     const numCount = {};
     nums.forEach(n => { numCount[n] = (numCount[n] || 0) + 1; });
     const duplicates = new Set(nums.filter(n => numCount[n] > 1));
 
-    // Apply points
     const scores = await getScores();
     const pointChanges = {};
     players.forEach(p => {
       const n = picks[p];
       let delta = 0;
       if (p === winner) {
-        delta = 0; // winner keeps points
+        delta = 0;
       } else if (duplicates.has(n)) {
-        delta = -2; // same number penalty
+        delta = -2;
       } else {
-        delta = -1; // normal loss
+        delta = -1;
       }
       pointChanges[p] = delta;
       scores[p] = (scores[p] ?? 0) + delta;
     });
     await setScores(scores);
 
-    // Find eliminated players this round
     const eliminated = players.filter(p => scores[p] <= -10);
 
-    // Build result rows
     const rows = players.map(p => {
       const isWin = p === winner;
       const isDup = !isWin && duplicates.has(picks[p]);
@@ -386,7 +405,6 @@
         `</div>`;
     }).join('');
 
-    // Check for overall tournament winner (last one standing)
     const activePlayers = Object.entries(scores).filter(([, s]) => s > -10).map(([p]) => p);
     const tournamentOver = activePlayers.length === 1;
 
@@ -409,7 +427,6 @@
     }
     if (tournamentOver) {
       resultHtml += `<div class="tournament-winner">🎉 Tournament Over! <b>@${esc(activePlayers[0])}</b> is the last player standing!</div>`;
-      // Reset all scores for new tournament
       await setScores({});
     }
     resultHtml += `</div>`;
@@ -419,11 +436,9 @@
 
   // ── GAME PANEL SIDEBAR ──
   function subscribeToGame() {
-    // Listen to game state
     unsubscribeGame = onSnapshot(GAME_REF(), snap => {
       renderGamePanel(snap.exists() ? snap.data() : null);
     });
-    // Also listen to scores
     onSnapshot(SCORES_REF(), snap => {
       renderScoreboard(snap.exists() ? snap.data() : {});
     });
@@ -439,6 +454,7 @@
         <div class="gp-section">
           <div class="gp-title">🎮 Games</div>
           <button class="gp-launch-btn" onclick="openGameMenu()">Browse Games</button>
+          <button class="gp-rules-btn" onclick="openRulesModal()">📖 How to Play</button>
         </div>
         <div class="gp-section" id="scoreboard-section">
           <div class="gp-sub-title">📊 Leaderboard</div>
@@ -451,7 +467,9 @@
     const inGame = g.players?.includes(currentUsername);
     const hasPicked = g.picks?.[currentUsername] !== undefined;
     const pickCount = Object.keys(g.picks || {}).length;
-    const isElim = false; // checked via scores
+    const isHost = g.host === currentUsername;
+    const playerCount = g.players?.length ?? 0;
+    const needsMore = playerCount < 2;
 
     panel.innerHTML = `
       <div class="gp-section">
@@ -459,6 +477,7 @@
           <span class="gp-title">🎯 Beauty Contest</span>
           <span class="gp-status ${g.status}">${g.status === 'open' ? 'OPEN' : 'PICKING'}</span>
         </div>
+        ${needsMore ? `<div class="gp-warn">⚠️ Need at least <b>2 players</b> to start</div>` : ''}
         <div class="gp-players">
           ${(g.players || []).map(p => {
             const done = g.picks?.[p] !== undefined;
@@ -469,8 +488,9 @@
         </div>
         <div class="gp-progress">${pickCount} / ${g.players.length} submitted</div>
         ${!inGame && g.status === 'open' ? `<button class="gp-join-btn" onclick="bcJoinClick()">🎯 Join Game</button>` : ''}
-        ${inGame && !hasPicked ? `<button class="gp-pick-btn" onclick="openPickerIfInGame()">🎲 Pick Number</button>` : ''}
+        ${inGame && !hasPicked && g.status !== 'idle' ? `<button class="gp-pick-btn" onclick="openPickerIfInGame()">🎲 Pick Number</button>` : ''}
         ${hasPicked ? `<div class="gp-action picked-done">✅ Locked in!</div>` : ''}
+        ${isHost && g.status === 'open' ? `<button class="gp-cancel-btn" onclick="bcCancelGame()">✕ Cancel Game</button>` : ''}
       </div>
       <div class="gp-section" id="scoreboard-section">
         <div class="gp-sub-title">📊 Leaderboard</div>
@@ -512,7 +532,6 @@
 
   window.toggleGamePanel = () => document.getElementById('gameSidebar').classList.toggle('open');
 
-  // Boot
   renderUserList();
 </script>
 
@@ -524,6 +543,7 @@
   --mention-bg: rgba(124,111,255,0.18); --mention-me-bg: rgba(232,255,71,0.18);
   --text: #efefef; --muted: #666; --error: #ff5555; --success: #50fa7b;
   --me-bubble: #2a2a40; --other-bubble: #1e1e28; --gold: #ffd700;
+  --warn: #ff9f43;
 }
 html, body { height: 100%; }
 body { font-family: 'IBM Plex Mono', monospace; background: var(--bg); color: var(--text); display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
@@ -598,7 +618,8 @@ body { font-family: 'IBM Plex Mono', monospace; background: var(--bg); color: va
 /* ── GAME ANNOUNCE ── */
 .game-announce { font-family: 'IBM Plex Mono', monospace; }
 .ga-title { font-family: 'Syne', sans-serif; font-weight: 800; font-size: 1rem; color: var(--accent); margin-bottom: 0.4rem; }
-.ga-body { font-size: 0.78rem; color: #c0c0d8; line-height: 1.7; margin-bottom: 0.5rem; }
+.ga-body { font-size: 0.78rem; color: #c0c0d8; line-height: 1.7; margin-bottom: 0.4rem; }
+.ga-need-players { font-size: 0.73rem; color: var(--warn); background: rgba(255,159,67,0.1); border: 1px solid rgba(255,159,67,0.25); border-radius: 4px; padding: 0.3rem 0.5rem; margin-bottom: 0.4rem; }
 .ga-join-hint { font-size: 0.75rem; color: var(--accent2); font-weight: 600; }
 .pts-neg { color: var(--error); }
 
@@ -641,6 +662,7 @@ body { font-family: 'IBM Plex Mono', monospace; background: var(--bg); color: va
 .gp-status { font-size: 0.58rem; letter-spacing: 0.1em; font-weight: 700; text-transform: uppercase; padding: 0.15rem 0.4rem; border-radius: 3px; }
 .gp-status.open { background: rgba(80,250,123,0.15); color: var(--success); }
 .gp-status.picking { background: rgba(255,159,67,0.15); color: #ff9f43; }
+.gp-warn { font-size: 0.68rem; color: var(--warn); background: rgba(255,159,67,0.08); border: 1px solid rgba(255,159,67,0.2); border-radius: 4px; padding: 0.3rem 0.45rem; margin-bottom: 0.45rem; line-height: 1.5; }
 .gp-players { display: flex; flex-direction: column; gap: 0.28rem; margin-bottom: 0.45rem; }
 .gp-player { font-size: 0.74rem; display: flex; align-items: center; gap: 0.4rem; color: var(--muted); }
 .gp-player.picked { color: var(--text); }
@@ -650,12 +672,16 @@ body { font-family: 'IBM Plex Mono', monospace; background: var(--bg); color: va
 .gp-progress { font-size: 0.67rem; color: var(--muted); margin-bottom: 0.5rem; }
 .gp-action { font-size: 0.7rem; line-height: 1.6; }
 .gp-action.picked-done { color: var(--success); }
-.gp-launch-btn { width: 100%; background: var(--accent); color: #000; font-family: 'IBM Plex Mono', monospace; font-weight: 700; font-size: 0.75rem; padding: 0.5rem; border: none; border-radius: 5px; cursor: pointer; transition: 0.15s; }
+.gp-launch-btn { width: 100%; background: var(--accent); color: #000; font-family: 'IBM Plex Mono', monospace; font-weight: 700; font-size: 0.75rem; padding: 0.5rem; border: none; border-radius: 5px; cursor: pointer; transition: 0.15s; margin-bottom: 0.4rem; }
 .gp-launch-btn:hover { background: #d4eb2f; }
+.gp-rules-btn { width: 100%; background: transparent; color: var(--muted); border: 1px solid var(--border); font-family: 'IBM Plex Mono', monospace; font-size: 0.72rem; padding: 0.4rem; border-radius: 5px; cursor: pointer; transition: 0.15s; }
+.gp-rules-btn:hover { border-color: var(--accent2); color: var(--accent2); }
 .gp-join-btn { width: 100%; background: linear-gradient(135deg, #7c6fff, #5a4de0); color: #fff; font-family: 'IBM Plex Mono', monospace; font-weight: 700; font-size: 0.75rem; padding: 0.5rem; border: none; border-radius: 5px; cursor: pointer; transition: 0.15s; margin-bottom: 0.4rem; }
 .gp-join-btn:hover { background: linear-gradient(135deg, #9080ff, #6a5df0); }
 .gp-pick-btn { width: 100%; background: linear-gradient(135deg, #ff9f43, #e17020); color: #fff; font-family: 'IBM Plex Mono', monospace; font-weight: 700; font-size: 0.75rem; padding: 0.5rem; border: none; border-radius: 5px; cursor: pointer; transition: 0.15s; margin-bottom: 0.4rem; }
 .gp-pick-btn:hover { filter: brightness(1.1); }
+.gp-cancel-btn { width: 100%; background: transparent; color: var(--error); border: 1px solid rgba(255,85,85,0.3); font-family: 'IBM Plex Mono', monospace; font-size: 0.7rem; padding: 0.38rem; border-radius: 5px; cursor: pointer; transition: 0.15s; margin-top: 0.25rem; }
+.gp-cancel-btn:hover { background: rgba(255,85,85,0.1); border-color: var(--error); }
 
 /* ── SCOREBOARD ── */
 .sb-empty { font-size: 0.7rem; color: var(--muted); }
@@ -692,8 +718,8 @@ body { font-family: 'IBM Plex Mono', monospace; background: var(--bg); color: va
 .modal-sub { font-size: 0.72rem; color: var(--muted); margin-bottom: 1.25rem; }
 
 /* ── GAME MENU MODAL ── */
-#gameMenuModal .modal-box { max-width: 380px; }
-.game-list { display: flex; flex-direction: column; gap: 0.6rem; }
+#gameMenuModal .modal-box { max-width: 400px; }
+.game-list { display: flex; flex-direction: column; gap: 0.6rem; margin-bottom: 1rem; }
 .game-card { display: flex; align-items: center; gap: 1rem; background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; padding: 0.85rem 1rem; cursor: pointer; transition: 0.15s; }
 .game-card:hover { border-color: var(--accent); background: #252530; }
 .game-card-icon { font-size: 1.8rem; flex-shrink: 0; }
@@ -701,6 +727,23 @@ body { font-family: 'IBM Plex Mono', monospace; background: var(--bg); color: va
 .game-card-name { font-family: 'Syne', sans-serif; font-weight: 700; font-size: 0.9rem; color: var(--text); margin-bottom: 0.2rem; }
 .game-card-desc { font-size: 0.68rem; color: var(--muted); line-height: 1.5; }
 .game-card-badge { font-size: 0.6rem; background: rgba(232,255,71,0.15); color: var(--accent); padding: 0.1rem 0.4rem; border-radius: 3px; font-weight: 700; }
+.rules-link { display: block; text-align: center; font-size: 0.72rem; color: var(--accent2); cursor: pointer; padding: 0.4rem; border-radius: 4px; transition: 0.15s; border: 1px solid rgba(124,111,255,0.2); }
+.rules-link:hover { background: rgba(124,111,255,0.1); }
+
+/* ── RULES MODAL ── */
+#rulesModal .modal-box { max-width: 440px; max-height: 80vh; overflow-y: auto; }
+#rulesModal .modal-box::-webkit-scrollbar { width: 3px; }
+#rulesModal .modal-box::-webkit-scrollbar-thumb { background: var(--border); }
+.rules-section { margin-bottom: 1.1rem; }
+.rules-section-title { font-size: 0.65rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent2); margin-bottom: 0.45rem; }
+.rules-item { display: flex; gap: 0.6rem; align-items: flex-start; font-size: 0.77rem; color: #c0c0d8; line-height: 1.6; margin-bottom: 0.35rem; }
+.rules-item .ri-icon { flex-shrink: 0; font-size: 1rem; line-height: 1.4; }
+.rules-table { width: 100%; border-collapse: collapse; font-size: 0.75rem; }
+.rules-table th { text-align: left; font-size: 0.62rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); padding: 0.25rem 0.4rem; border-bottom: 1px solid var(--border); }
+.rules-table td { padding: 0.35rem 0.4rem; border-bottom: 1px solid rgba(255,255,255,0.04); color: #c0c0d8; vertical-align: top; }
+.rules-table td:first-child { color: var(--text); font-weight: 600; white-space: nowrap; }
+.rules-highlight { background: rgba(232,255,71,0.08); border: 1px solid rgba(232,255,71,0.2); border-radius: 6px; padding: 0.6rem 0.75rem; font-size: 0.74rem; color: var(--accent); line-height: 1.6; margin-bottom: 1rem; }
+.rules-divider { border: none; border-top: 1px solid var(--border); margin: 0.75rem 0; }
 
 /* ── PICKER MODAL ── */
 #pickerModal .modal-box { max-width: 360px; }
@@ -779,7 +822,7 @@ body { font-family: 'IBM Plex Mono', monospace; background: var(--bg); color: va
         <div class="game-card-icon">🎯</div>
         <div class="game-card-info">
           <div class="game-card-name">Beauty Contest <span class="game-card-badge">ACTIVE</span></div>
-          <div class="game-card-desc">Pick 0–100. Closest to 80% of the average wins. Others lose a point. Survive longest!</div>
+          <div class="game-card-desc">Pick 0–100. Closest to 80% of the average wins. Needs <b>2+ players</b>.</div>
         </div>
       </div>
       <div class="game-card" style="opacity:0.4;cursor:not-allowed;" title="Coming soon">
@@ -796,6 +839,58 @@ body { font-family: 'IBM Plex Mono', monospace; background: var(--bg); color: va
           <div class="game-card-desc">Guess the hidden number. Fewest guesses wins.</div>
         </div>
       </div>
+    </div>
+    <div class="rules-link" onclick="openRulesModal()">📖 How to Play — Beauty Contest Rules</div>
+  </div>
+</div>
+
+<!-- RULES MODAL -->
+<div class="modal-overlay" id="rulesModal">
+  <div class="modal-box">
+    <button class="modal-close" onclick="closeRulesModal()">✕</button>
+    <div class="modal-title">📖 Beauty Contest — Rules</div>
+    <div class="modal-sub">A classic game theory experiment. Think about what others will pick!</div>
+
+    <div class="rules-highlight">
+      🎯 Goal: Pick a number 0–100. The winner is the player whose number is <b>closest to 80% of the average</b> of all picks.
+    </div>
+
+    <div class="rules-section">
+      <div class="rules-section-title">How to Play</div>
+      <div class="rules-item"><span class="ri-icon">1️⃣</span><span>Any player opens a game from <b>🎮 Games → Beauty Contest</b>. At least <b>2 players</b> must join before picks can be submitted.</span></div>
+      <div class="rules-item"><span class="ri-icon">2️⃣</span><span>Other players click <b>Join Game</b> in the sidebar. Once joined, click <b>Pick Number</b> to choose your number (0–100).</span></div>
+      <div class="rules-item"><span class="ri-icon">3️⃣</span><span>When all joined players have locked in their numbers, the round resolves automatically and results are posted in chat.</span></div>
+    </div>
+
+    <hr class="rules-divider">
+
+    <div class="rules-section">
+      <div class="rules-section-title">Scoring</div>
+      <table class="rules-table">
+        <thead><tr><th>Outcome</th><th>Points</th></tr></thead>
+        <tbody>
+          <tr><td>🏆 Round winner</td><td style="color:var(--success)">±0 (keeps score)</td></tr>
+          <tr><td>😐 Not the winner</td><td style="color:var(--error)">−1 point</td></tr>
+          <tr><td>🔁 Tied pick (duplicate number)</td><td style="color:var(--error)">−2 points</td></tr>
+          <tr><td>💀 Reach −10 points</td><td style="color:var(--error)">Eliminated!</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <hr class="rules-divider">
+
+    <div class="rules-section">
+      <div class="rules-section-title">Special Rules</div>
+      <div class="rules-item"><span class="ri-icon">⚡</span><span><b>2-player special:</b> If one picks 0 and the other picks 100, the player who picked <b>100 wins</b> automatically.</span></div>
+      <div class="rules-item"><span class="ri-icon">🏅</span><span><b>Tournament:</b> Play keeps going until only one player remains above −10. Scores reset after each tournament.</span></div>
+      <div class="rules-item"><span class="ri-icon">✕</span><span><b>Cancel:</b> The host can cancel a waiting game from the sidebar if not enough players join.</span></div>
+    </div>
+
+    <hr class="rules-divider">
+
+    <div class="rules-section">
+      <div class="rules-section-title">💡 Strategy Tip</div>
+      <div class="rules-item"><span class="ri-icon">🧠</span><span>If everyone picks randomly, the average is ~50 and 80% of that is 40. But if everyone thinks this, they'll all pick 40 — and 80% of 40 is 32… Think one level deeper than everyone else!</span></div>
     </div>
   </div>
 </div>
